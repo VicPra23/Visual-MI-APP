@@ -3,7 +3,7 @@
  */
 
 const APP_CONFIG = {
-    scriptUrl: 'https://script.google.com/macros/s/AKfycbyxJQldBqVGyeHbYF9lgjPfoww4xWNCE1WwYJC3uGnwU_kdslKVQmUFwlJRec5Aka-iZA/exec',
+    scriptUrl: 'https://script.google.com/macros/s/AKfycbwjsppAQNG-Jyn_Lkrccs9iY3Egagpr6dLrS0h7f-2iM-elg0BnVCFercqE4STFbwMF4w/exec',
     currentUser: null,
     currentReport: {
         category: '',
@@ -20,6 +20,66 @@ const APP_CONFIG = {
     currentSelectedAlarmados: [],
 };
 window.APP_CONFIG = APP_CONFIG;
+
+// --- UTILIDADES DE SEGURIDAD XSS Y SANITIZACIÓN ---
+window.escapeHtml = function(val) {
+    if (val === null || val === undefined) return '';
+    return String(val)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+};
+
+window.escapeJsString = function(val) {
+    if (val === null || val === undefined) return '';
+    return String(val)
+        .replace(/\\/g, '\\\\')
+        .replace(/'/g, "\\'")
+        .replace(/"/g, '\\"')
+        .replace(/\r/g, '\\r')
+        .replace(/\n/g, '\\n')
+        .replace(/</g, '\\u003C')
+        .replace(/>/g, '\\u003E');
+};
+
+window.sanitizeUrl = function(url) {
+    if (!url) return '';
+    const trimmed = String(url).trim();
+    if (/^https?:\/\//i.test(trimmed) || /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(trimmed) || /^img\//i.test(trimmed)) {
+        return trimmed;
+    }
+    return '';
+};
+
+// Carga diferida de stores_imei_real.js (solo tras autenticación para no penalizar el login)
+window._storesImeiLoadPromise = null;
+window.ensureStoresImeiDataLoaded = function() {
+    if (window.REAL_STORES_DATA && Array.isArray(window.REAL_STORES_DATA.stores)) {
+        return Promise.resolve(window.REAL_STORES_DATA);
+    }
+    if (window._storesImeiLoadPromise) {
+        return window._storesImeiLoadPromise;
+    }
+    window._storesImeiLoadPromise = new Promise((resolve) => {
+        if (typeof document === 'undefined' || !document.head) {
+            resolve(window.REAL_STORES_DATA || null);
+            return;
+        }
+        const script = document.createElement('script');
+        script.src = 'stores_imei_real.js?v=236';
+        script.async = true;
+        script.onload = () => resolve(window.REAL_STORES_DATA || null);
+        script.onerror = (err) => {
+            console.warn('No se pudo cargar stores_imei_real.js diferido:', err);
+            window._storesImeiLoadPromise = null;
+            resolve(null);
+        };
+        document.head.appendChild(script);
+    });
+    return window._storesImeiLoadPromise;
+};
 
 // --- MOTOR UNIVERSAL DE COMPRESIÓN Y RENDERIZADO (Baja Cobertura & CDN) ---
 window.getGoogleDriveThumbnail = function(url) {
@@ -357,7 +417,7 @@ const logoutBtn = document.getElementById('logout-btn');
 
 // --- Initialization ---
 document.addEventListener('DOMContentLoaded', () => {
-    if (typeof initLocalImeiDatabase === 'function') {
+    if (window.REAL_STORES_DATA && typeof initLocalImeiDatabase === 'function') {
         initLocalImeiDatabase();
     }
     setupNavigation();
@@ -369,10 +429,10 @@ document.addEventListener('DOMContentLoaded', () => {
     // Si NO está logueado, necesitamos cargar los usuarios para la pantalla de login
     if (!isLoggedIn) {
         loadUsers();
+    } else {
+        // El catálogo de dispositivos requiere sesión válida; se carga solo si ya está autenticado
+        loadDeviceCatalog();
     }
-    
-    // El catálogo de dispositivos puede cargar silenciosamente en segundo plano
-    loadDeviceCatalog();
 });
 
 function checkSession() {
@@ -475,7 +535,12 @@ window.toggleMobileMessagesView = function(viewName) {
 
 async function showView(viewName) {
     localStorage.setItem('xiaomi_last_view', viewName);
-    
+
+    // Liberar listeners y animaciones 3D de ventana al salir de Planograma
+    if (viewName !== 'campana' && typeof window.cleanupRetail3DInstances === 'function') {
+        window.cleanupRetail3DInstances();
+    }
+
     // Cerrar modales flotantes al cambiar de pestaña
     const historialModal = document.getElementById('historial-modal');
     if (historialModal) {
@@ -513,6 +578,13 @@ async function showView(viewName) {
         }
         if (viewName === 'lanzamientos') {
             iconHtml = '<i class="fas fa-rocket" style="margin-right:8px; font-size:0.85em;"></i>';
+        }
+        if (viewName === 'materiales' || viewName === 'imeis' || viewName === 'campana') {
+            await window.ensureStoresImeiDataLoaded();
+            ensureAdminStoresHydrated();
+            if (typeof initLocalImeiDatabase === 'function') {
+                initLocalImeiDatabase();
+            }
         }
         if (viewName === 'materiales') {
             formattedTitle = 'Tiendas';
@@ -1883,38 +1955,40 @@ function renderDashboardTable(reports) {
         if (fechaParts.length >= 2) {
             const datePart = fechaParts[0];
             const timePart = fechaParts[1].substring(0, 5);
-            fechaHtml = `<div class="td-fecha-date">${datePart}</div><div class="td-fecha-time">${timePart}</div>`;
+            fechaHtml = `<div class="td-fecha-date">${escapeHtml(datePart)}</div><div class="td-fecha-time">${escapeHtml(timePart)}</div>`;
         } else if (fechaStr) {
-            fechaHtml = `<div class="td-fecha-date">${fechaStr}</div>`;
+            fechaHtml = `<div class="td-fecha-date">${escapeHtml(fechaStr)}</div>`;
         }
 
         // 2. Usuario con truncado elegante y title tooltip
         const usuarioFull = String(r.usuario || '').trim();
+        const usuarioSafe = escapeHtml(usuarioFull);
         const usuarioTd = isAdmin 
-            ? `<td data-label="Usuario" class="td-usuario" title="${usuarioFull}"><span class="td-text-truncate">${usuarioFull}</span></td>` 
-            : `<td data-label="Usuario" class="td-usuario" style="display:none;" title="${usuarioFull}"><span class="td-text-truncate">${usuarioFull}</span></td>`;
+            ? `<td data-label="Usuario" class="td-usuario" title="${usuarioSafe}"><span class="td-text-truncate">${usuarioSafe}</span></td>` 
+            : `<td data-label="Usuario" class="td-usuario" style="display:none;" title="${usuarioSafe}"><span class="td-text-truncate">${usuarioSafe}</span></td>`;
         
         // 3. Tienda con truncado elegante y title tooltip
         const tiendaFull = String(r.tienda || '').trim();
+        const tiendaSafe = escapeHtml(tiendaFull);
 
         // 4. Tipo con formato de 2 líneas (Categoría / Detalle)
         let tipoDisplay = String(r.tipo || '').trim();
-        let tipoHtml = tipoDisplay;
+        let tipoHtml = escapeHtml(tipoDisplay);
         if (tipoDisplay.includes(':')) {
             const tParts = tipoDisplay.split(':');
-            const catBadge = tParts[0].trim();
-            const detailText = tParts.slice(1).join(':').trim();
+            const catBadge = escapeHtml(tParts[0].trim());
+            const detailText = escapeHtml(tParts.slice(1).join(':').trim());
             tipoHtml = `<div class="td-tipo-cat">${catBadge}</div><div class="td-tipo-detail" title="${detailText}">${detailText}</div>`;
         }
 
         row.innerHTML = `
             <td data-label="Fecha" class="td-fecha">${fechaHtml}</td>
             ${usuarioTd}
-            <td data-label="Cuenta" class="td-cuenta" style="text-align:center; font-weight:700;">${r.cuenta}</td>
-            <td data-label="Tienda" class="td-tienda" title="${tiendaFull}"><span class="td-text-truncate">${tiendaFull}</span></td>
+            <td data-label="Cuenta" class="td-cuenta" style="text-align:center; font-weight:700;">${escapeHtml(r.cuenta)}</td>
+            <td data-label="Tienda" class="td-tienda" title="${tiendaSafe}"><span class="td-text-truncate">${tiendaSafe}</span></td>
             <td data-label="Tipo" class="td-tipo">${tipoHtml}</td>
-            <td data-label="Tiempo" class="td-tiempo" style="text-align:center; font-weight:600;">${displayTiempo}</td>
-            <td data-label="Estado" class="td-estado" style="text-align:center; ${statusClass}">${r.estado}</td>
+            <td data-label="Tiempo" class="td-tiempo" style="text-align:center; font-weight:600;">${escapeHtml(displayTiempo)}</td>
+            <td data-label="Estado" class="td-estado" style="text-align:center; ${statusClass}">${escapeHtml(r.estado)}</td>
             <td data-label="Acciones" class="td-acciones" style="text-align:center;"></td>
         `;
         
@@ -2026,15 +2100,24 @@ window.showReportDetails = function(report) {
     const urls = rawFotos ? rawFotos.split(/[\n,]+/).map(url => url.trim()).filter(Boolean) : [];
     
     if (urls.length > 0) {
-        photosHtml = `
+        const safeThumbImgs = urls.map(url => {
+            const safeHref = window.sanitizeUrl(url);
+            if (!safeHref) return '';
+            const safeThumb = window.sanitizeUrl(window.getGoogleDriveThumbnail(safeHref)) || safeHref;
+            return `<img src="${escapeHtml(safeThumb)}" class="modal-photo-thumbnail" onclick="window.open('${escapeHtml(escapeJsString(safeHref))}', '_blank', 'noopener,noreferrer')" title="Clic para ampliar" />`;
+        }).filter(Boolean).join('');
+
+        photosHtml = safeThumbImgs ? `
             <div class="modal-detail-item">
                 <span class="modal-detail-label">Fotos Cargadas:</span>
                 <div class="modal-photo-grid">
-                    ${urls.map(url => {
-                        const directUrl = window.getGoogleDriveThumbnail(url);
-                        return `<img src="${directUrl}" class="modal-photo-thumbnail" onclick="window.open('${url}', '_blank')" title="Clic para ampliar" />`;
-                    }).join('')}
+                    ${safeThumbImgs}
                 </div>
+            </div>
+        ` : `
+            <div class="modal-detail-item">
+                <span class="modal-detail-label">Fotos Cargadas:</span>
+                <p style="color:var(--mi-gray-dark);font-style:italic;margin:0;">Sin imágenes válidas adjuntas</p>
             </div>
         `;
     } else {
@@ -2049,13 +2132,14 @@ window.showReportDetails = function(report) {
     // Admin Actions inside detail modal
     const isAdmin = isUserAdmin(APP_CONFIG.currentUser);
     let adminActionsHtml = '';
+    const safeReportIdJs = escapeHtml(escapeJsString(report.id));
     
     if (isAdmin) {
         const estLower = String(report.estado || '').trim().toLowerCase();
         if (estLower === 'abierta' || estLower === 'abierto') {
             adminActionsHtml = `
                 <div style="border-top: 1px solid var(--mi-border); padding-top: 1rem; margin-top: 1rem; display: flex; justify-content: flex-end;">
-                    <button class="btn-primary" id="admin-repair-btn" style="background:#ff6700; width:auto; padding:8px 16px; border-radius:6px; color:white; border:none; font-size:12px; font-weight:600; cursor:pointer;" onclick="window.changeIncidentStatus('${report.id}', 'Gestionado')">
+                    <button class="btn-primary" id="admin-repair-btn" style="background:#ff6700; width:auto; padding:8px 16px; border-radius:6px; color:white; border:none; font-size:12px; font-weight:600; cursor:pointer;" onclick="window.changeIncidentStatus('${safeReportIdJs}', 'Gestionado')">
                         <i class="fas fa-tools"></i> Marcar como gestionado
                     </button>
                 </div>
@@ -2074,12 +2158,14 @@ window.showReportDetails = function(report) {
                         <p style="font-weight:600; margin-top:0; margin-bottom:10px; font-size:12px; color:var(--mi-gray-dark);">Nuevas Fotos Subidas (Resolución):</p>
                         <div class="modal-photo-grid" style="margin-bottom:15px;">
                             ${reviewPhotos.map(url => {
-                                const directUrl = window.getGoogleDriveThumbnail(url);
-                                return `<img src="${directUrl}" class="modal-photo-thumbnail" onclick="window.open('${url}', '_blank')" title="Clic para ampliar" />`;
-                            }).join('')}
+                                const safeHref = window.sanitizeUrl(url);
+                                if (!safeHref) return '';
+                                const safeThumb = window.sanitizeUrl(window.getGoogleDriveThumbnail(safeHref)) || safeHref;
+                                return `<img src="${escapeHtml(safeThumb)}" class="modal-photo-thumbnail" onclick="window.open('${escapeHtml(escapeJsString(safeHref))}', '_blank', 'noopener,noreferrer')" title="Clic para ampliar" />`;
+                            }).filter(Boolean).join('')}
                         </div>
                         <div style="display:flex; gap:10px; justify-content:flex-end;">
-                            <button class="btn-primary" style="background:#ff4d4f; width:auto; padding:8px 14px; border-radius:6px; color:white; border:none; font-size:12px; font-weight:600; cursor:pointer;" onclick="window.changeIncidentStatus('${report.id}', 'Abierta')">
+                            <button class="btn-primary" style="background:#ff4d4f; width:auto; padding:8px 14px; border-radius:6px; color:white; border:none; font-size:12px; font-weight:600; cursor:pointer;" onclick="window.changeIncidentStatus('${safeReportIdJs}', 'Abierta')">
                                 <i class="fas fa-times-circle"></i> Reabrir
                             </button>
                         </div>
@@ -2109,52 +2195,53 @@ window.showReportDetails = function(report) {
         }
     }
     
+    const storeCode = getReportStoreCode(report);
     container.innerHTML = `
         <div class="form-grid-2col" style="gap:1rem;">
             <div class="modal-detail-item">
                 <span class="modal-detail-label">Fecha:</span>
-                <span class="modal-detail-value">${report.fecha}</span>
+                <span class="modal-detail-value">${escapeHtml(report.fecha)}</span>
             </div>
             <div class="modal-detail-item">
                 <span class="modal-detail-label">Usuario:</span>
-                <span class="modal-detail-value">${report.usuario}</span>
+                <span class="modal-detail-value">${escapeHtml(report.usuario)}</span>
             </div>
             <div class="modal-detail-item">
                 <span class="modal-detail-label">Cuenta:</span>
-                <span class="modal-detail-value">${report.cuenta}</span>
+                <span class="modal-detail-value">${escapeHtml(report.cuenta)}</span>
             </div>
             <div class="modal-detail-item">
                 <span class="modal-detail-label">Tienda:</span>
-                <span class="modal-detail-value">${report.tienda} ${getReportStoreCode(report) ? `<span style="display:inline-block; margin-left:6px; font-size:11px; padding:2px 6px; border-radius:4px; background:#fff2e8; color:#d4380d; font-weight:600; border:1px solid #ffbb96;">${getReportStoreCode(report)}</span>` : ''}</span>
+                <span class="modal-detail-value">${escapeHtml(report.tienda)} ${storeCode ? `<span style="display:inline-block; margin-left:6px; font-size:11px; padding:2px 6px; border-radius:4px; background:#fff2e8; color:#d4380d; font-weight:600; border:1px solid #ffbb96;">${escapeHtml(storeCode)}</span>` : ''}</span>
             </div>
         </div>
         
         <div class="modal-detail-item" style="border-top: 1px solid var(--mi-border); padding-top: 0.8rem;">
             <span class="modal-detail-label">Tipo / Categoría:</span>
-            <span class="modal-detail-value" style="font-weight: 500;">${report.tipo}</span>
+            <span class="modal-detail-value" style="font-weight: 500;">${escapeHtml(report.tipo)}</span>
         </div>
         
         ${(report.codigoDispositivo || report.modelo || report.cantidad || report.enviar || (report.dispositivos && report.dispositivos.length > 0)) ? `
         <div class="modal-detail-item" style="border-top: 1px solid var(--mi-border); padding-top: 0.8rem;">
             <span class="modal-detail-label">Información Adicional:</span>
             <span class="modal-detail-value" style="display:block; padding:0.5rem 0;">
-                ${report.enviar ? `<span style="display:block; margin-bottom:8px;"><b>Destino del Envío:</b> ${report.enviar}</span>` : ''}
+                ${report.enviar ? `<span style="display:block; margin-bottom:8px;"><b>Destino del Envío:</b> ${escapeHtml(report.enviar)}</span>` : ''}
                 
                 ${(report.dispositivos && report.dispositivos.length > 0) ? 
                     report.dispositivos.map((d, index) => `
                         <div style="background:#f0f2f5; padding:8px; border-radius:6px; margin-bottom:6px;">
                             ${report.dispositivos.length > 1 ? `<b>#${index+1}</b><br>` : ''}
-                            ${d.modelo ? `<b>Modelo:</b> ${d.modelo}<br>` : ''}
-                            ${d.codigoDispositivo ? `<b>Código:</b> ${d.codigoDispositivo}<br>` : ''}
-                            ${d.cantidad ? `<b>Unidades:</b> ${d.cantidad}` : ''}
+                            ${d.modelo ? `<b>Modelo:</b> ${escapeHtml(d.modelo)}<br>` : ''}
+                            ${d.codigoDispositivo ? `<b>Código:</b> ${escapeHtml(d.codigoDispositivo)}<br>` : ''}
+                            ${d.cantidad ? `<b>Unidades:</b> ${escapeHtml(d.cantidad)}` : ''}
                         </div>
                     `).join('')
                 : `
                     ${(report.modelo || report.codigoDispositivo || report.cantidad) ? `
                         <div style="background:#f0f2f5; padding:8px; border-radius:6px; margin-bottom:6px;">
-                            ${report.modelo ? `<b>Modelo:</b> ${report.modelo}<br>` : ''}
-                            ${report.codigoDispositivo ? `<b>Código:</b> ${report.codigoDispositivo}<br>` : ''}
-                            ${report.cantidad ? `<b>Unidades:</b> ${report.cantidad}` : ''}
+                            ${report.modelo ? `<b>Modelo:</b> ${escapeHtml(report.modelo)}<br>` : ''}
+                            ${report.codigoDispositivo ? `<b>Código:</b> ${escapeHtml(report.codigoDispositivo)}<br>` : ''}
+                            ${report.cantidad ? `<b>Unidades:</b> ${escapeHtml(report.cantidad)}` : ''}
                         </div>
                     ` : ''}
                 `}
@@ -2164,26 +2251,26 @@ window.showReportDetails = function(report) {
         
         <div class="modal-detail-item" style="border-top: 1px solid var(--mi-border); padding-top: 0.8rem;">
             <span class="modal-detail-label">Estado:</span>
-            <span class="modal-detail-value" style="font-weight: 600; color:${String(report.estado).toLowerCase().includes('abiert') ? '#e74c3c' : String(report.estado).toLowerCase().includes('gestion') ? '#faad14' : '#2ecc71'};">${report.estado}</span>
+            <span class="modal-detail-value" style="font-weight: 600; color:${String(report.estado).toLowerCase().includes('abiert') ? '#e74c3c' : String(report.estado).toLowerCase().includes('gestion') ? '#faad14' : '#2ecc71'};">${escapeHtml(report.estado)}</span>
         </div>
         
         ${report.fechaCierre ? `
         <div class="modal-detail-item" style="border-top: 1px solid var(--mi-border); padding-top: 0.8rem;">
             <span class="modal-detail-label">Fecha de Cierre:</span>
-            <span class="modal-detail-value" style="font-weight: 500;">${report.fechaCierre}</span>
+            <span class="modal-detail-value" style="font-weight: 500;">${escapeHtml(report.fechaCierre)}</span>
         </div>
         ` : ''}
 
         ${detailTiempo ? `
         <div class="modal-detail-item" style="border-top: 1px solid var(--mi-border); padding-top: 0.8rem;">
             <span class="modal-detail-label">Tiempo de Resolución:</span>
-            <span class="modal-detail-value" style="font-weight: 500;">${detailTiempo}</span>
+            <span class="modal-detail-value" style="font-weight: 500;">${escapeHtml(detailTiempo)}</span>
         </div>
         ` : ''}
         
         <div class="modal-detail-item" style="border-top: 1px solid var(--mi-border); padding-top: 0.8rem;">
             <span class="modal-detail-label">Comentario:</span>
-            <span class="modal-detail-value" style="background:#f9f9f9; padding:0.8rem; border-radius:6px; font-style:italic; border-left:3px solid var(--mi-orange);">${report.descripcion || 'Sin comentarios registrados.'}</span>
+            <span class="modal-detail-value" style="background:#f9f9f9; padding:0.8rem; border-radius:6px; font-style:italic; border-left:3px solid var(--mi-orange);">${escapeHtml(report.descripcion) || 'Sin comentarios registrados.'}</span>
         </div>
         
         <div style="border-top: 1px solid var(--mi-border); padding-top: 0.8rem;">
@@ -2191,7 +2278,7 @@ window.showReportDetails = function(report) {
         </div>
         
         <div style="border-top: 1px solid var(--mi-border); padding-top: 1rem; margin-top: 1rem; display: flex; justify-content: flex-end;">
-            <button class="btn-primary" style="background:#4a90e2; width:auto; padding:8px 16px; border-radius:6px; color:white; border:none; font-size:12px; font-weight:600; cursor:pointer;" onclick="window.downloadReportPDF('${report.id}')">
+            <button class="btn-primary" style="background:#4a90e2; width:auto; padding:8px 16px; border-radius:6px; color:white; border:none; font-size:12px; font-weight:600; cursor:pointer;" onclick="window.downloadReportPDF('${safeReportIdJs}')">
                 <i class="fas fa-file-pdf"></i> Descargar PDF
             </button>
         </div>
@@ -3631,8 +3718,22 @@ function startApp(forceDashboard = false) {
     // Premium Hero Welcome Label
     const welcomeEl = document.getElementById('welcome-msg');
     if (welcomeEl) {
-        welcomeEl.innerHTML = `¡Hola, ${String(APP_CONFIG.currentUser.nombre).split(' ')[0]}! ✨`;
+        welcomeEl.textContent = `¡Hola, ${String(APP_CONFIG.currentUser.nombre).split(' ')[0]}! ✨`;
     }
+
+    // Cargar maestro de tiendas/IMEIs en diferido tras autenticación e hidratar widgets activos
+    window.ensureStoresImeiDataLoaded().then(() => {
+        ensureAdminStoresHydrated();
+        if (typeof initLocalImeiDatabase === 'function') {
+            initLocalImeiDatabase();
+        }
+        if (typeof window.updateDashboardImeisWidget === 'function') {
+            window.updateDashboardImeisWidget();
+        }
+        if (typeof window.populatePlanogramFilters === 'function') {
+            window.populatePlanogramFilters();
+        }
+    });
     
     // Rellenar Cuentas dinámicamente
     const tiendas = APP_CONFIG.currentUser.tiendas || [];
@@ -5205,7 +5306,34 @@ function resetProcedure(preserveStoreContext = false) {
 }
 
 // --- API Communication ---
-// --- API Communication (Híbrido robusto compatible con ejecución local file://) ---
+window._handlingSessionExpired = false;
+window.handleSessionExpired = function(reasonMsg) {
+    if (window._handlingSessionExpired) return;
+    window._handlingSessionExpired = true;
+    setTimeout(() => { window._handlingSessionExpired = false; }, 3000);
+
+    try {
+        APP_CONFIG.currentUser = null;
+        APP_CONFIG.sessionToken = null;
+        localStorage.removeItem('xiaomi_user');
+        localStorage.removeItem('xiaomi_session_token');
+        localStorage.removeItem('xiaomi_last_view');
+        if (window._liveWatcherInterval) {
+            clearInterval(window._liveWatcherInterval);
+            window._liveWatcherInterval = null;
+        }
+        if (views && views.app) views.app.classList.add('hidden');
+        if (views && views.login) views.login.classList.remove('hidden');
+        if (typeof loadUsers === 'function') loadUsers();
+        if (typeof window.showToast === 'function') {
+            window.showToast(reasonMsg || 'Tu sesión ha caducado. Por favor, vuelve a iniciar sesión.', 'warning');
+        }
+    } catch (e) {
+        console.warn('Error manejando sesión caducada:', e);
+    }
+};
+
+// --- API Communication (POST para sesiones/mutaciones y lecturas autenticadas; GET/JSONP solo para getUserList) ---
 async function callApi(data) {
     if (typeof window._apiInterceptor === 'function') {
         const intercepted = window._apiInterceptor(data);
@@ -5216,120 +5344,124 @@ async function callApi(data) {
         return mockApi(data);
     }
 
-    // El backend valida este token antes de atender datos o cambios protegidos.
     const token = APP_CONFIG.sessionToken || localStorage.getItem('xiaomi_session_token');
+    const isPublicUserList = (data.action === 'getUserList');
     if (!['login', 'getUserList'].includes(data.action) && token) {
         APP_CONFIG.sessionToken = token;
         data = { ...data, sessionToken: token };
     }
-    // Lista blanca explícita de acciones de lectura GET (todo lo demás son mutaciones y van por POST)
-    const READ_ACTIONS = [
-        'getUserList',
-        'getDashboardData',
-        'getLaunches',
-        'getMaterials',
-        'getLaunchStatuses',
-        'getDiagnostics',
-        'getDevices',
-        'getMessagingUsers',
-        'getMessages',
-        'getFeishuImeis',
-        'getLdusStockStatus',
-        'getDevoluciones'
-    ];
-    const isRead = READ_ACTIONS.includes(data.action);
-    if (isRead) {
-        // ESTRATEGIA HÍBRIDA INTELIGENTE V5
-        // 1º Intentamos FETCH NATIVO (Garantizado en http://localhost:8080 o servidores reales)
-        try {
-            let queryUrl = APP_CONFIG.scriptUrl + (APP_CONFIG.scriptUrl.includes('?') ? '&' : '?');
-            const queryParams = [];
-            for (let key in data) {
-                queryParams.push(encodeURIComponent(key) + '=' + encodeURIComponent(data[key]));
-            }
-            // Cache Buster para forzar lectura real sin dependencias de CDNs intermedias
-            queryParams.push('_nocache=' + Date.now());
-            const fullUrl = queryUrl + queryParams.join('&');
 
-            console.log('📡 Probando Fetch Nativo ->', data.action);
+    const checkSessionExpiredPayload = (parsed) => {
+        if (parsed && parsed.success === false && !['login', 'getUserList'].includes(data.action)) {
+            const msgText = String(parsed.message || parsed.error || '');
+            if (parsed.code === 'SESSION_EXPIRED' || /sesi[oó]n no v[aá]lida|caducada/i.test(msgText)) {
+                window.handleSessionExpired(msgText || 'Sesión no válida o caducada');
+            }
+        }
+        return parsed;
+    };
+
+    // Única acción permitida vía GET/JSONP (pública sin sessionToken en query string)
+    if (isPublicUserList) {
+        try {
+            const queryUrl = APP_CONFIG.scriptUrl + (APP_CONFIG.scriptUrl.includes('?') ? '&' : '?');
+            const params = ['action=' + encodeURIComponent('getUserList'), '_nocache=' + Date.now()];
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 45000); 
-            
-            const response = await fetch(fullUrl, { 
+            const timeoutId = setTimeout(() => controller.abort(), 30000);
+            const response = await fetch(queryUrl + params.join('&'), {
                 method: 'GET',
                 signal: controller.signal
             });
             clearTimeout(timeoutId);
-            
             if (response.ok) {
                 const responseText = await response.text();
-                // Si devuelve JSON crudo, lo parseamos y triunfamos instantáneamente!
-                if (responseText.trim().startsWith('{') || responseText.trim().startsWith('[')) {
-                    console.log('? FETCH NATIVO EXITOSO - Omitiendo rescate JSONP.');
-                    return JSON.parse(responseText);
+                const trimmed = responseText.trim();
+                if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+                    return JSON.parse(trimmed);
                 }
             }
-            throw new Error('Formato de respuesta desconocido');
+            throw new Error('Formato de respuesta inesperado');
         } catch (fetchErr) {
-            console.warn('⚠️ Fetch nativo fallido (posible file://). Iniciando Rescate JSONP...', fetchErr.message);
-            
-            // MODO RESCATE: JSONP clásico (El único que a veces funciona desde file:// local)
+            console.warn('⚠️ Fetch GET fallido en getUserList, intentando JSONP...', fetchErr.message);
             return new Promise((resolve, reject) => {
                 const callbackName = 'jsonp_' + Date.now() + '_' + Math.floor(Math.random() * 1000000);
                 const script = document.createElement('script');
                 script.type = 'text/javascript';
                 script.async = true;
-                script.referrerPolicy = 'no-referrer'; 
-                
+                script.referrerPolicy = 'no-referrer';
+                let timerId = null;
+
+                const cleanup = () => {
+                    if (timerId) clearTimeout(timerId);
+                    if (script.parentNode) script.parentNode.removeChild(script);
+                    delete window[callbackName];
+                };
+
                 window[callbackName] = function(response) {
                     cleanup();
                     resolve(response);
                 };
 
-                const cleanup = () => {
-                    if (script.parentNode) script.parentNode.removeChild(script);
-                    delete window[callbackName];
-                };
-
-                script.onerror = (e) => {
+                script.onerror = () => {
                     cleanup();
-                    console.error("⛔ ERROR CRÍTICO ABSOLUTO (Fetch + JSONP Fallidos):", e);
-                    reject(new Error('Bloqueo total de red local'));
+                    reject(new Error('Bloqueo de red cargando lista de usuarios'));
                 };
 
-                let url = APP_CONFIG.scriptUrl + (APP_CONFIG.scriptUrl.includes('?') ? '&' : '?');
-                const params = [];
-                for (let key in data) {
-                    params.push(encodeURIComponent(key) + '=' + encodeURIComponent(data[key]));
-                }
-                params.push('callback=' + callbackName);
-                params.push('_nocache=' + Date.now()); // Evitar cacheo de la etiqueta de script
-                
-                script.src = url + params.join('&');
+                const baseUrl = APP_CONFIG.scriptUrl + (APP_CONFIG.scriptUrl.includes('?') ? '&' : '?');
+                script.src = baseUrl + 'action=getUserList&callback=' + encodeURIComponent(callbackName) + '&_nocache=' + Date.now();
                 document.body.appendChild(script);
 
-                // Prevención de colgado eterno
-                setTimeout(() => {
+                timerId = setTimeout(() => {
                     if (window[callbackName]) {
                         cleanup();
-                        reject(new Error('Timeout absoluto en rescate JSONP'));
+                        reject(new Error('Timeout en JSONP getUserList'));
                     }
                 }, 15000);
             });
         }
     }
 
-    // Rutas de escritura/mutación (POST) - Funcionan 100% si el login funcionó
+    // Todas las operaciones autenticadas (lecturas y mutaciones) viajan vía POST sin exponer sessionToken en la URL
+    const controller = new AbortController();
+    const timeoutMs = (data.action === 'initLdusStockSheet' || data.action === 'bulkUpdateFeishuImeis' || data.action === 'uploadFile') ? 60000 : 45000;
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
     try {
         const response = await fetch(APP_CONFIG.scriptUrl, {
             method: 'POST',
             headers: { 'Content-Type': 'text/plain' },
-            body: JSON.stringify(data)
+            body: JSON.stringify(data),
+            signal: controller.signal
         });
-        return await response.json();
+        clearTimeout(timeoutId);
+
+        const rawText = await response.text();
+        if (!response.ok) {
+            return {
+                success: false,
+                status: response.status,
+                message: `Error HTTP ${response.status} del servidor al ejecutar ${data.action}`
+            };
+        }
+
+        const trimmed = String(rawText || '').trim();
+        if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) {
+            return {
+                success: false,
+                message: `Respuesta no válida del servidor para ${data.action} (posible error HTML de Apps Script)`
+            };
+        }
+
+        const parsed = JSON.parse(trimmed);
+        return checkSessionExpiredPayload(parsed);
     } catch (err) {
+        clearTimeout(timeoutId);
+        const isAbort = err && err.name === 'AbortError';
         console.error('Error de comunicación POST:', err);
-        return { success: false, message: err.message };
+        return {
+            success: false,
+            timedOut: Boolean(isAbort),
+            message: isAbort ? `Tiempo de espera agotado (${Math.round(timeoutMs / 1000)} s) en ${data.action}` : (err.message || 'Error de conexión')
+        };
     }
 }
 window.callApi = callApi;
@@ -5537,7 +5669,9 @@ window.loadLaunchStores = async function() {
             usuario: isAdmin ? '' : (APP_CONFIG.currentUser.email || APP_CONFIG.currentUser.usuario),
             lanzamiento: launchFilter === 'all' ? '' : launchFilter
         });
-        const statuses = (res && res.statuses) ? res.statuses : {};
+        const statuses = (res && res.statuses && typeof res.statuses === 'object')
+            ? res.statuses
+            : (res && res.success === undefined && typeof res === 'object' ? res : {});
         
         const myStores = APP_CONFIG.currentUser.tiendas || [];
         let tiendas = [];
@@ -5697,14 +5831,17 @@ window.loadLaunchStores = async function() {
             let cardContent = '';
             
             if (status === 'Realizada') {
-                badgeHtml = '<span class="status-badge" style="background: #e6f7ff; color: #1890ff; padding: 4px 8px; border-radius: 4px; font-size: 11px; font-weight: 600; border: 1px solid #91d5ff;"><span class="badge-icon"><i class="fas fa-check-circle" style="color: #52c41a; font-size: 18px;"></i></span><span class="badge-text">? Realizada</span></span>';
-                if (thumb) {
+                badgeHtml = '<span class="status-badge" style="background: #e6f7ff; color: #1890ff; padding: 4px 8px; border-radius: 4px; font-size: 11px; font-weight: 600; border: 1px solid #91d5ff;"><span class="badge-icon"><i class="fas fa-check-circle" style="color: #52c41a; font-size: 18px;"></i></span><span class="badge-text">✅ Realizada</span></span>';
+                const safeThumbUrl = window.sanitizeUrl(thumb);
+                if (safeThumbUrl) {
                     cardContent = `
                         <div style="width: 100%; height: 80px; overflow: hidden; margin-top: 10px; border-radius: 6px;">
-                            <img src="${thumb}" style="width: 100%; height: 100%; object-fit: cover;">
+                            <img src="${escapeHtml(safeThumbUrl)}" style="width: 100%; height: 100%; object-fit: cover;">
                         </div>
                     `;
                 }
+            } else if (status === 'Incidente') {
+                badgeHtml = '<span class="status-badge" style="background: #fff1f0; color: #cf1322; padding: 4px 8px; border-radius: 4px; font-size: 11px; font-weight: 600; border: 1px solid #ffa39e;"><span class="badge-icon"><i class="fas fa-exclamation-triangle" style="color: #cf1322; font-size: 18px;"></i></span><span class="badge-text">⚠️ Incidente</span></span>';
             } else if (status === 'Abierta') {
                 badgeHtml = '<span class="status-badge" style="background: #fff1f0; color: #f5222d; padding: 4px 8px; border-radius: 4px; font-size: 11px; font-weight: 600; border: 1px solid #ffa39e;"><span class="badge-icon"><i class="fas fa-exclamation-triangle" style="color: #f5222d; font-size: 18px;"></i></span><span class="badge-text">🔴 Abierta</span></span>';
             } else if (status === 'Revisada') {
@@ -5725,8 +5862,8 @@ window.loadLaunchStores = async function() {
                             <div class="mobile-badge-float" style="position: absolute; top: -6px; right: -6px; z-index: 2;">${badgeHtml}</div>
                         </div>
                         <div>
-                            <h3 style="font-size: 14px; margin: 0 0 2px 0; color: #111; font-weight: 800; line-height: 1.2;">${store.nombre}</h3>
-                            <p style="font-size: 11px; margin: 0; color: #666; font-weight: 600;">${store.cuenta}</p>
+                            <h3 style="font-size: 14px; margin: 0 0 2px 0; color: #111; font-weight: 800; line-height: 1.2;">${escapeHtml(store.nombre)}</h3>
+                            <p style="font-size: 11px; margin: 0; color: #666; font-weight: 600;">${escapeHtml(store.cuenta)}</p>
                         </div>
                     </div>
                     <div class="desktop-badge-area">
@@ -7137,29 +7274,30 @@ window.renderInboxList = function(filterType) {
         
         let extraButtons = '';
         if (!item.isRead && filterType === 'recibidos') {
+            const safeMsgIdJs = escapeHtml(escapeJsString(item.id));
             extraButtons += `
-            <button onclick="event.stopPropagation(); window.markInboxMessageRead('${item.id}', this.closest('.message-card'))" style="background:#ffffff; color:#555; border:1px solid #ddd; padding:6px 12px; border-radius:4px; font-size:10px; font-weight:600; cursor:pointer; display:flex; align-items:center; gap:4px; margin-top: 8px;">
+            <button onclick="event.stopPropagation(); window.markInboxMessageRead('${safeMsgIdJs}', this.closest('.message-card'))" style="background:#ffffff; color:#555; border:1px solid #ddd; padding:6px 12px; border-radius:4px; font-size:10px; font-weight:600; cursor:pointer; display:flex; align-items:center; gap:4px; margin-top: 8px;">
                 <i class="fas fa-check"></i> Marcar como leído
             </button>
             `;
         }
         
         const buttonsContainer = extraButtons ? `<div style="display:flex; gap:8px; justify-content:flex-start; border-top: 1px solid #f0f0f0; padding-top: 8px; margin-top: 4px;">${extraButtons}</div>` : '';
-        const motivoBadge = item.original && item.original.motivo ? `<div style="margin: 4px 0 6px 0;"><span style="background: #f4f6f8; border: 1px solid #d9e2ec; color: #486581; font-size: 10px; padding: 3px 8px; border-radius: 4px; font-weight: 600;"><i class="fas fa-tag" style="margin-right: 4px; color: var(--mi-orange);"></i>Motivo: ${item.original.motivo}</span></div>` : '';
+        const motivoBadge = item.original && item.original.motivo ? `<div style="margin: 4px 0 6px 0;"><span style="background: #f4f6f8; border: 1px solid #d9e2ec; color: #486581; font-size: 10px; padding: 3px 8px; border-radius: 4px; font-weight: 600;"><i class="fas fa-tag" style="margin-right: 4px; color: var(--mi-orange);"></i>Motivo: ${escapeHtml(item.original.motivo)}</span></div>` : '';
         
         return `
             <div class="message-card chat-item" style="background:#ffffff; border-radius: 8px; padding: 14px; box-shadow: 0 2px 8px rgba(0,0,0,0.04); display:flex; flex-direction:column; gap:8px; transition:all 0.2s; border: 1px solid #f0f0f0; border-left: 4px solid ${borderLeftColor}; margin-bottom: 10px;">
                 <div style="display:flex; justify-content:space-between; align-items:center;">
                     <span style="font-size:11px; font-weight:700; color:var(--mi-gray-dark); text-transform:uppercase;">
-                        ${peerLabel} <span style="color:var(--mi-black); text-transform:none; background:#f0f2f5; padding: 2px 8px; border-radius:4px; font-weight:600;">${item.sender}</span>
+                        ${peerLabel} <span style="color:var(--mi-black); text-transform:none; background:#f0f2f5; padding: 2px 8px; border-radius:4px; font-weight:600;">${escapeHtml(item.sender)}</span>
                     </span>
                     <span style="background:${badgeBg}; color:${badgeTextColor}; font-size:10px; font-weight:700; padding:2px 10px; border-radius:20px;">${badgeText}</span>
                 </div>
                 ${motivoBadge}
-                <p style="margin:4px 0; font-size:13px; line-height:1.5; color:#333; word-break:break-word;">${item.content}</p>
+                <p style="margin:4px 0; font-size:13px; line-height:1.5; color:#333; word-break:break-word;">${escapeHtml(item.content)}</p>
                 ${buttonsContainer}
                 <div style="display:flex; justify-content:flex-end; align-items:center;">
-                    <small style="font-size:10px; color:#aaa;"><i class="far fa-clock"></i> ${item.formattedDate}</small>
+                    <small style="font-size:10px; color:#aaa;"><i class="far fa-clock"></i> ${escapeHtml(item.formattedDate)}</small>
                 </div>
             </div>
         `;
@@ -7290,6 +7428,54 @@ window.handleMarkAllRead = async function() {
 // ==========================================
 // NUEVO MOTOR DE PROGRESO DE LANZAMIENTOS EN DASHBOARD
 // ==========================================
+// Resuelve tiendas asociadas a una fila de Lanzamientos (soporta array `launch.tiendas` o fila plana de Sheets)
+window.resolveLaunchStoresForDashboard = function(launch) {
+    if (!launch || typeof launch !== 'object') return [];
+    if (Array.isArray(launch.tiendas) && launch.tiendas.length > 0) {
+        return launch.tiendas.map(t => ({
+            Tienda: t.Tienda || t.nombre || '',
+            Cuenta: t.Cuenta || t.cuenta || '',
+            Usuario: t.Usuario || t.usuario || ''
+        })).filter(t => t.Tienda);
+    }
+
+    const keys = Object.keys(launch);
+    const tKey = keys.find(k => k.toLowerCase() === 'tienda' || k.toLowerCase() === 'tiendas' || k.toLowerCase() === 'rms');
+    const cKey = keys.find(k => k.toLowerCase() === 'cuenta' || k.toLowerCase() === 'cuentas');
+    const tiendasRaw = tKey ? String(launch[tKey] || '').trim() : '';
+    const cuentasRaw = cKey ? String(launch[cKey] || '').trim() : '';
+
+    const allowedStores = new Set(
+        tiendasRaw ? tiendasRaw.split(',').map(s => s.trim().toLowerCase()).filter(Boolean) : []
+    );
+    const allowedAccounts = new Set(
+        cuentasRaw ? cuentasRaw.split(',').map(s => s.trim().toLowerCase()).filter(Boolean) : []
+    );
+    if (allowedStores.size === 0 && allowedAccounts.size === 0) return [];
+
+    const catalog = (typeof getAllStoresList === 'function' ? getAllStoresList() : null) || (APP_CONFIG.currentUser && APP_CONFIG.currentUser.tiendas) || [];
+    const matched = catalog.filter(s => {
+        const sName = String(s.nombre || s.tienda || '').trim().toLowerCase();
+        const sRms = String(s.rms || '').trim().toLowerCase();
+        const sAcc = String(s.cuenta || '').trim().toLowerCase();
+        return (sName && allowedStores.has(sName)) || (sRms && allowedStores.has(sRms)) || (sAcc && allowedAccounts.has(sAcc));
+    });
+
+    if (matched.length > 0) {
+        return matched.map(s => ({
+            Tienda: s.nombre || s.tienda || '',
+            Cuenta: s.cuenta || '',
+            Usuario: s.usuario || s.gpv || ''
+        })).filter(t => t.Tienda);
+    }
+
+    return Array.from(allowedStores).map(name => ({
+        Tienda: name,
+        Cuenta: cuentasRaw || 'General',
+        Usuario: ''
+    }));
+};
+
 window.renderDashboardLaunches = async function() {
     const adminFilters = document.getElementById('admin-launch-filters');
     const filterCuenta = document.getElementById('dash-internal-cuenta');
@@ -7304,29 +7490,38 @@ window.renderDashboardLaunches = async function() {
     try {
         // Cargar launches si no estn
         if (!APP_CONFIG.launches || APP_CONFIG.launches.length === 0) {
-            APP_CONFIG.launches = await callApi({ action: 'getLaunches' });
+            const lRes = await callApi({ action: 'getLaunches' });
+            APP_CONFIG.launches = Array.isArray(lRes) ? lRes : [];
         }
         
-        // Cargar statuses (sin filtros, obtenemos el mapa global)
+        // Cargar statuses (desempaquetando res.statuses o mapa plano)
         if (!APP_CONFIG.launchStatuses || Object.keys(APP_CONFIG.launchStatuses).length === 0) {
-            APP_CONFIG.launchStatuses = await callApi({ action: 'getLaunchStatuses', usuario: '', lanzamiento: '' }) || {};
+            const stRes = await callApi({ action: 'getLaunchStatuses', usuario: '', lanzamiento: '' });
+            APP_CONFIG.launchStatuses = (stRes && stRes.statuses && typeof stRes.statuses === 'object')
+                ? stRes.statuses
+                : (stRes && stRes.success === undefined && typeof stRes === 'object' ? stRes : {});
         }
         
-        const launches = APP_CONFIG.launches || [];
+        const launches = Array.isArray(APP_CONFIG.launches) ? APP_CONFIG.launches : [];
         const statuses = APP_CONFIG.launchStatuses || {};
         const myEmail = String((APP_CONFIG.currentUser?.email || APP_CONFIG.currentUser?.usuario) || '').trim().toLowerCase();
+        const normKey = (v) => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+
+        const normalizedStatusMap = {};
+        Object.keys(statuses).forEach(k => {
+            const nk = normKey(k);
+            if (nk) normalizedStatusMap[nk] = statuses[k];
+        });
         
         // Llenar selectores si están vacíos (solo una vez)
         if (filterCuenta && filterCuenta.options.length <= 1) {
             const cuentasSet = new Set();
             const usuariosSet = new Set();
             launches.forEach(l => {
-                if (l.tiendas && Array.isArray(l.tiendas)) {
-                    l.tiendas.forEach(t => {
-                        if (t.Cuenta) cuentasSet.add(t.Cuenta.trim());
-                        if (t.Usuario) usuariosSet.add(t.Usuario.trim());
-                    });
-                }
+                window.resolveLaunchStoresForDashboard(l).forEach(t => {
+                    if (t.Cuenta) cuentasSet.add(t.Cuenta.trim());
+                    if (t.Usuario) usuariosSet.add(t.Usuario.trim());
+                });
             });
             Array.from(cuentasSet).sort().forEach(c => {
                 const opt = document.createElement('option');
@@ -7351,37 +7546,38 @@ window.renderDashboardLaunches = async function() {
             const keys = Object.keys(launch);
             const nameKey = keys.find(k => k.toLowerCase().includes('producto') || k.toLowerCase().includes('lanzamiento') || k.toLowerCase() === 'col0' || k.toLowerCase() === 'nombre');
             const launchName = nameKey ? launch[nameKey] : 'Lanzamiento Sin Nombre';
+            const resolvedStores = window.resolveLaunchStoresForDashboard(launch);
             
-            if (launch.tiendas && Array.isArray(launch.tiendas)) {
-                launch.tiendas.forEach(t => {
-                    const tUser = String(t.Usuario || '').trim().toLowerCase();
-                    const tCuenta = String(t.Cuenta || '').trim();
-                    const tNombre = String(t.Tienda || '').trim();
-                    
-                    // Filtrar por permisos del usuario
-                    if (!isAdmin && tUser !== myEmail) return;
-                    
-                    // Filtrar por admin filters
-                    if (isAdmin && selectedCuenta !== 'all' && tCuenta !== selectedCuenta) return;
-                    if (isAdmin && selectedUsuario !== 'all' && tUser !== selectedUsuario.toLowerCase()) return;
-                    
-                    globalTotal++;
-                    
-                    let estadoActual = 'Pendiente';
-                    if (statuses[tNombre] && statuses[tNombre].estado === 'Realizado') {
-                        globalCompletadas++;
-                        estadoActual = 'Realizado';
-                    }
-                    
-                    filteredStoresCache.push({
-                        tienda: tNombre,
-                        cuenta: tCuenta,
-                        usuario: t.Usuario,
-                        estado: estadoActual,
-                        lanzamientoTarget: launchName
-                    });
+            resolvedStores.forEach(t => {
+                const tUser = String(t.Usuario || '').trim().toLowerCase();
+                const tCuenta = String(t.Cuenta || '').trim();
+                const tNombre = String(t.Tienda || '').trim();
+                
+                // Filtrar por permisos del usuario
+                if (!isAdmin && myEmail && tUser && tUser !== myEmail) return;
+                
+                // Filtrar por admin filters
+                if (isAdmin && selectedCuenta !== 'all' && tCuenta !== selectedCuenta) return;
+                if (isAdmin && selectedUsuario !== 'all' && tUser !== selectedUsuario.toLowerCase()) return;
+                
+                globalTotal++;
+                
+                const statusObj = statuses[tNombre] || normalizedStatusMap[normKey(tNombre)];
+                const rawSt = statusObj ? String(statusObj.estado || statusObj.state || '').trim() : '';
+                let estadoActual = rawSt || 'Pendiente';
+                if (rawSt.toLowerCase() === 'realizado' || rawSt.toLowerCase() === 'realizada') {
+                    globalCompletadas++;
+                    estadoActual = 'Realizado';
+                }
+                
+                filteredStoresCache.push({
+                    tienda: tNombre,
+                    cuenta: tCuenta,
+                    usuario: t.Usuario,
+                    estado: estadoActual,
+                    lanzamientoTarget: launchName
                 });
-            }
+            });
         });
         
         // Guardamos en memoria para los clicks del modal
@@ -7478,11 +7674,11 @@ if ('serviceWorker' in navigator) {
             console.error('Error al registrar ServiceWorker', err);
         });
 
-        // Cuando la nueva versión toma el control, recargamos la página una sola vez
-        let swRefreshing = false;
+        // Cuando la nueva versión toma el control tras confirmación explícita del usuario, recargamos una sola vez
+        window._swRefreshing = false;
         navigator.serviceWorker.addEventListener('controllerchange', () => {
-            if (swRefreshing) return;
-            swRefreshing = true;
+            if (!window._userRequestedSwUpdate || window._swRefreshing) return;
+            window._swRefreshing = true;
             window.location.reload();
         });
     });
@@ -7512,25 +7708,24 @@ function showUpdateBanner(reg) {
         const btn = document.getElementById('sw-update-btn');
         if (btn) { btn.disabled = true; btn.textContent = 'Actualizando...'; }
 
-        // Evitar que el banner vuelva a salir en esta sesión tras recargar
+        window._userRequestedSwUpdate = true;
         sessionStorage.setItem('dismissed_sw_update', 'true');
-
-        // Quitar banner visualmente de inmediato
         banner.remove();
 
-        // Desregistrar workers previos para limpiar cualquier worker atascado en waiting
-        try {
-            if ('serviceWorker' in navigator) {
-                const regs = await navigator.serviceWorker.getRegistrations();
-                for (let r of regs) {
-                    await r.unregister();
-                }
+        // Si hay un worker esperando, indicarle que se active; el evento controllerchange recargará
+        if (reg && reg.waiting) {
+            try {
+                reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+                setTimeout(() => {
+                    if (!window._swRefreshing) window.location.reload();
+                }, 1200);
+                return;
+            } catch (e) {
+                console.warn('Error enviando SKIP_WAITING:', e);
             }
-        } catch (e) {
-            console.warn('Error desregistrando SW:', e);
         }
 
-        // Limpiar cachés del navegador desde el cliente
+        // Fallback: limpiar cachés y recargar manualmente
         try {
             if ('caches' in window) {
                 const keys = await caches.keys();
@@ -7540,7 +7735,6 @@ function showUpdateBanner(reg) {
             console.warn('Error limpiando cachés en cliente:', e);
         }
 
-        // Recargar con la versión más reciente
         setTimeout(() => {
             window.location.reload();
         }, 150);
@@ -8861,26 +9055,30 @@ window.renderStoreImeis = function() {
                     </div>
                 `;
             } else {
-                const safeVal = dev.imei || '';
+                const safeVal = escapeHtml(dev.imei || '');
+                const safeDevIdAttr = escapeHtml(dev.id);
+                const safeStoreAttr = escapeHtml(storeName);
+                const safeDevIdJs = escapeHtml(escapeJsString(dev.id));
+                const safeStoreJs = escapeHtml(escapeJsString(storeName));
                 imeiFieldHtml = `
                     <div style="display: flex; gap: 6px; align-items: center; width: 100%;">
                         <input type="text" 
-                            id="input-imei-${dev.id}"
+                            id="input-imei-${safeDevIdAttr}"
                             class="imei-input-control ${isModified ? 'is-modified' : ''}" 
                             value="${safeVal}" 
                             placeholder="Introduce IMEI..." 
                             maxlength="25"
-                            data-id="${dev.id}"
-                            data-store="${storeName}"
-                            oninput="window.onImeiInputTyping('${dev.id}')"
-                            onkeydown="if(event.key==='Enter'){event.preventDefault(); window.saveSingleRowImei('${storeName}', '${dev.id}');}"
-                            onchange="window.handleImeiFieldChange('${storeName}', '${dev.id}', this)"
+                            data-id="${safeDevIdAttr}"
+                            data-store="${safeStoreAttr}"
+                            oninput="window.onImeiInputTyping('${safeDevIdJs}')"
+                            onkeydown="if(event.key==='Enter'){event.preventDefault(); window.saveSingleRowImei('${safeStoreJs}', '${safeDevIdJs}');}"
+                            onchange="window.handleImeiFieldChange('${safeStoreJs}', '${safeDevIdJs}', this)"
                             title="${hasImei ? 'IMEI Asignado: ' + safeVal : 'Pendiente de rellenar'}"
                             style="flex: 1; min-width: 0;">
                         <button type="button" 
-                            id="btn-save-row-${dev.id}" 
+                            id="btn-save-row-${safeDevIdAttr}" 
                             class="btn-row-save" 
-                            onclick="window.saveSingleRowImei('${storeName}', '${dev.id}')" 
+                            onclick="window.saveSingleRowImei('${safeStoreJs}', '${safeDevIdJs}')" 
                             title="Guardar cambios de esta línea y sincronizar con Feishu">
                             <i class="fas fa-save"></i> Guardar
                         </button>
@@ -8892,19 +9090,19 @@ window.renderStoreImeis = function() {
             let statusBadge = '';
             if (isDummy) {
                 if (dev.tipoAccion) {
-                    statusBadge = `<span style="background: #fff7e6; color: #d46b08; border: 1px solid #ffd591; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 600;" title="Acción: ${dev.tipoAccion}">${dev.tipoAccion}</span>`;
+                    statusBadge = `<span style="background: #fff7e6; color: #d46b08; border: 1px solid #ffd591; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 600;" title="Acción: ${escapeHtml(dev.tipoAccion)}">${escapeHtml(dev.tipoAccion)}</span>`;
                 } else {
                     statusBadge = `<span style="color: #8c8c8c; font-size: 11px; font-weight: 500;">No requiere</span>`;
                 }
             } else if (dev.tipoAccion === 'Cambio de modelo') {
-                statusBadge = `<span class="badge-action-cambio" title="Cambio de Modelo: ${dev.modeloAnterior || ''} ➔ ${dev.modelo} (IMEI: ${dev.imei})"><i class="fas fa-sync-alt"></i> Cambio Modelo</span>`;
+                statusBadge = `<span class="badge-action-cambio" title="Cambio de Modelo: ${escapeHtml(dev.modeloAnterior || '')} ➔ ${escapeHtml(dev.modelo)} (IMEI: ${escapeHtml(dev.imei)})"><i class="fas fa-sync-alt"></i> Cambio Modelo</span>`;
             } else if (dev.tipoAccion === 'Rotura') {
-                statusBadge = `<span class="badge-action-rotura" title="Rotura registrada. IMEI anterior: ${dev.imeiAnterior || '-'}"><i class="fas fa-heart-broken"></i> Rotura</span>`;
+                statusBadge = `<span class="badge-action-rotura" title="Rotura registrada. IMEI anterior: ${escapeHtml(dev.imeiAnterior || '-')}"><i class="fas fa-heart-broken"></i> Rotura</span>`;
             } else if (dev.tipoAccion === 'Robo') {
-                statusBadge = `<span class="badge-action-robo" title="Robo registrado. IMEI anterior: ${dev.imeiAnterior || '-'}"><i class="fas fa-exclamation-triangle"></i> Robo</span>`;
+                statusBadge = `<span class="badge-action-robo" title="Robo registrado. IMEI anterior: ${escapeHtml(dev.imeiAnterior || '-')}"><i class="fas fa-exclamation-triangle"></i> Robo</span>`;
             } else if (hasImei) {
                 if (dev.motivoCambio) {
-                    statusBadge = `<span style="background: #fff7e6; color: #d46b08; border: 1px solid #ffd591; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 600;" title="Motivo: ${dev.motivoCambio}">Modificado</span>`;
+                    statusBadge = `<span style="background: #fff7e6; color: #d46b08; border: 1px solid #ffd591; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 600;" title="Motivo: ${escapeHtml(dev.motivoCambio)}">Modificado</span>`;
                 } else {
                     statusBadge = `<span style="background: #f6ffed; color: #389e0d; border: 1px solid #b7eb8f; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 600;"><i class="fas fa-check"></i> Asignado</span>`;
                 }
@@ -8913,21 +9111,23 @@ window.renderStoreImeis = function() {
             }
 
             // Botón de Reporte (Pop-up: Cambio de modelo, Rotura o Robo) disponible tanto para LDUs como Dummies
+            const safeActionStoreJs = escapeHtml(escapeJsString(storeName));
+            const safeActionIdJs = escapeHtml(escapeJsString(dev.id));
             const actionBtnHtml = `
                 <button type="button" class="imei-action-btn" title="Generar Reporte de Incidencia o Cambio de Terminal en Google Sheets" 
-                    onclick="window.openImeiActionModal('${storeName}', '${dev.id}')" 
+                    onclick="window.openImeiActionModal('${safeActionStoreJs}', '${safeActionIdJs}')" 
                     style="background: #fff9f5; border: 1px solid #ffd591; color: var(--mi-orange); font-size: 11px; padding: 5px 8px; border-radius: 6px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;">
                     <i class="fas fa-clipboard-list"></i> Reporte
                 </button>
             `;
 
             rowsHtml += `
-                <div class="imei-grid-row" id="row-${dev.id}">
-                    <div style="font-weight: 700; color: #555;">Pos. ${dev.posicion}</div>
+                <div class="imei-grid-row" id="row-${escapeHtml(dev.id)}">
+                    <div style="font-weight: 700; color: #555;">Pos. ${escapeHtml(dev.posicion)}</div>
                     <div>${tipTag}</div>
                     <div style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
-                        <strong style="color: #222;">${dev.modelo}</strong>
-                        ${dev.codigo ? `<br><small style="color: #888; font-family: monospace;">${dev.codigo}</small>` : ''}
+                        <strong style="color: #222;">${escapeHtml(dev.modelo)}</strong>
+                        ${dev.codigo ? `<br><small style="color: #888; font-family: monospace;">${escapeHtml(dev.codigo)}</small>` : ''}
                     </div>
                     <div>${imeiFieldHtml}</div>
                     <div class="imei-status-col">${statusBadge}</div>
@@ -9300,7 +9500,8 @@ window.triggerBackgroundImeiSync = async function(event, forceFull = false) {
     try {
         window.showToast('🔄 Conectando con Google Sheets en segundo plano...', 'info');
 
-        // Asegurar que la base de datos local / generada esté cargada
+        // Asegurar que la base de datos local / generada esté cargada (carga diferida si hace falta)
+        await window.ensureStoresImeiDataLoaded();
         if (!APP_CONFIG.imeiDatabase || Object.keys(APP_CONFIG.imeiDatabase).length === 0) {
             if (typeof initLocalImeiDatabase === 'function') {
                 initLocalImeiDatabase();
@@ -9308,20 +9509,39 @@ window.triggerBackgroundImeiSync = async function(event, forceFull = false) {
         }
         const db = APP_CONFIG.imeiDatabase || (window.REAL_STORES_DATA && window.REAL_STORES_DATA.imei_db) || {};
 
-        // 1. Consultar estado en Google Sheets
+        // 1. Consultar estado en Google Sheets (abortar si falla o responde success:false para NO disparar borrado total)
         let status = null;
         try {
             status = await callApi({ action: 'getLdusStockStatus' });
         } catch (statusErr) {
-            console.warn('Aviso comprobando estado de Google Sheets:', statusErr);
+            console.warn('Error comprobando estado de Google Sheets:', statusErr);
         }
 
-        const needsFullUpload = isForce || !status || !status.success || !status.exists || !status.totalRows || Number(status.totalRows) < 50;
+        if (!status || !status.success) {
+            window.showToast('❌ No se pudo verificar el estado de LDUS DUMMY STOCK en la nube. Sincronización cancelada por seguridad.', 'error');
+            return;
+        }
+
+        const isAdminUser = isUserAdmin(APP_CONFIG.currentUser);
+        let confirmForcedReset = false;
+        if (isForce) {
+            if (!isAdminUser) {
+                window.showToast('⛔ Solo un administrador puede forzar la reinicialización de la hoja maestra.', 'error');
+                return;
+            }
+            if (typeof window.confirm === 'function' && !window.confirm('¿Reemplazar completamente la tabla maestra LDUS DUMMY STOCK en Google Sheets con la base local?')) {
+                window.showToast('Sincronización forzada cancelada.', 'info');
+                return;
+            }
+            confirmForcedReset = true;
+        }
+
+        const needsFullUpload = (status.exists === false) || confirmForcedReset;
 
         let pullResult = { rebuilt: false };
         if (needsFullUpload) {
-            // Caso A: La pestaña no existe o está vacía -> Cargar la base generada completa en segundo plano
-            window.showToast('📦 Replicando base generada (6.213 terminales) en Google Sheets...', 'info');
+            // Caso A: La pestaña no existe o el administrador confirmó carga atómica vía staging
+            window.showToast('📦 Preparando carga atómica de base maestra en Google Sheets...', 'info');
 
             const rows = [];
             Object.keys(db).forEach(storeName => {
@@ -9356,21 +9576,25 @@ window.triggerBackgroundImeiSync = async function(event, forceFull = false) {
             for (let i = 0; i < totalChunks; i++) {
                 const chunk = rows.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE);
                 if (totalChunks > 1) {
-                    window.showToast(`⏳ Enviando bloque ${i + 1} de ${totalChunks} (${uploaded + chunk.length} de ${rows.length} terminales)...`, 'info');
+                    window.showToast(`⏳ Preparando bloque ${i + 1} de ${totalChunks} (${uploaded + chunk.length} de ${rows.length} terminales)...`, 'info');
                 }
                 const res = await callApi({
                     action: 'initLdusStockSheet',
+                    stagingMode: true,
+                    chunkIndex: i,
+                    isFinalChunk: (i === totalChunks - 1),
                     clearExisting: (i === 0),
+                    confirmClear: (i === 0),
                     rows: chunk
                 });
 
                 if (!res || !res.success) {
-                    throw new Error(res ? res.message : `Error subiendo bloque ${i + 1}`);
+                    throw new Error(res ? res.message : `Error subiendo bloque ${i + 1} (hoja maestra intacta en staging)`);
                 }
                 uploaded += chunk.length;
             }
 
-            window.showToast(`✅ ¡Base de ${uploaded} terminales replicada con éxito en Google Sheets!`, 'success');
+            window.showToast(`✅ ¡Base de ${uploaded} terminales replicada atómicamente en Google Sheets!`, 'success');
         } else {
             // Caso B: La pestaña ya existe con datos -> Sincronización bidireccional en segundo plano
             // Subir cambios locales modificados (deltas)
@@ -9403,16 +9627,23 @@ window.triggerBackgroundImeiSync = async function(event, forceFull = false) {
                 });
             });
 
+            let pushFailed = false;
             if (modifiedItems.length > 0) {
                 window.showToast(`Subiendo ${modifiedItems.length} cambios pendientes a Google Sheets...`, 'info');
                 try {
-                    await callApi({
+                    const bulkRes = await callApi({
                         action: 'bulkUpdateFeishuImeis',
                         usuario: currentUser.email || 'Visual App',
                         items: modifiedItems
                     });
+                    if (!bulkRes || !bulkRes.success) {
+                        pushFailed = true;
+                        window.showToast(`⚠️ Error subiendo cambios locales: ${(bulkRes && (bulkRes.message || bulkRes.error)) || 'Respuesta negativa del servidor'}`, 'error');
+                    }
                 } catch (pushErr) {
-                    console.warn('Aviso subiendo cambios locales a Google Sheets:', pushErr);
+                    pushFailed = true;
+                    console.warn('Error subiendo cambios locales a Google Sheets:', pushErr);
+                    window.showToast('⚠️ Error de red subiendo cambios locales a Google Sheets.', 'error');
                 }
             }
 
@@ -9421,12 +9652,15 @@ window.triggerBackgroundImeiSync = async function(event, forceFull = false) {
                 const getRes = await callApi({ action: 'getFeishuImeis' });
                 if (getRes && getRes.success) {
                     pullResult = window.applyLiveSheetPull(getRes, { silent: false });
+                    if (pushFailed) {
+                        window.showToast('⚠️ Descarga completada, pero algunos cambios locales no pudieron subirse.', 'warning');
+                    }
                 } else {
-                    window.showToast('✅ Sincronización en segundo plano completada. Terminales al día.', 'success');
+                    window.showToast(`❌ No se pudo leer LDUS DUMMY STOCK: ${(getRes && (getRes.message || getRes.error)) || 'Error desconocido'}`, 'error');
                 }
             } catch (pullErr) {
                 console.warn('Aviso descargando de Google Sheets:', pullErr);
-                window.showToast('✅ Sincronización local completada. Conexión parcial con la nube.', 'info');
+                window.showToast('❌ Error descargando actualizaciones de Google Sheets.', 'error');
             }
         }
 
@@ -9798,8 +10032,11 @@ window.submitImeiAction = async function(event) {
         };
 
         const res = await callApi(payload);
+        if (!res || !res.success) {
+            throw new Error((res && (res.message || res.error)) || 'El servidor rechazó el registro de la acción');
+        }
 
-        // Actualizar en el estado local de memoria
+        // Actualizar en el estado local de memoria solo tras confirmar éxito en servidor
         if (isDevolucionAction) {
             // El producto devuelto se retira de la mesa y de la base local
             const targetKey = APP_CONFIG.imeiDatabase && APP_CONFIG.imeiDatabase[storeName] 
@@ -11923,6 +12160,29 @@ window.setRetailVerticalAngle = function(tableId, deg) {
     window.setRetailTableAngle(tableId, deg);
 };
 
+window._retail3DCleanups = window._retail3DCleanups || [];
+window.cleanupRetail3DInstances = function() {
+    if (window.showroom360State && window.showroom360State.tables) {
+        Object.keys(window.showroom360State.tables).forEach(tid => {
+            const tbl = window.showroom360State.tables[tid];
+            if (tbl) {
+                tbl.autoSpin = false;
+                tbl.isDragging = false;
+                if (tbl.autoSpinRaf && typeof cancelAnimationFrame === 'function') {
+                    cancelAnimationFrame(tbl.autoSpinRaf);
+                }
+                tbl.autoSpinRaf = null;
+            }
+        });
+    }
+    if (Array.isArray(window._retail3DCleanups)) {
+        window._retail3DCleanups.forEach(fn => {
+            try { fn(); } catch (e) {}
+        });
+        window._retail3DCleanups = [];
+    }
+};
+
 window.toggleRetailAutoSpin = function(tableId) {
     const table = window.showroom360State.initTable(tableId);
     table.autoSpin = !table.autoSpin;
@@ -11934,7 +12194,11 @@ window.toggleRetailAutoSpin = function(tableId) {
             btn.innerHTML = '<i class="fas fa-pause"></i> Detener Giro';
         }
         const spin = () => {
-            if (!table.autoSpin) return;
+            if (!table.autoSpin || !document.getElementById(`rig-${tableId}`)) {
+                table.autoSpin = false;
+                table.autoSpinRaf = null;
+                return;
+            }
             table.angleY = (table.angleY + 0.45) % 360;
             window.applyRetailTableRotation(tableId, true);
             table.autoSpinRaf = requestAnimationFrame(spin);
@@ -12097,6 +12361,15 @@ window.initRetailDragEvents = function(tableId) {
     stage.addEventListener('touchstart', onStart, { passive: true });
     window.addEventListener('touchmove', onMove, { passive: true });
     window.addEventListener('touchend', onEnd);
+
+    window._retail3DCleanups = window._retail3DCleanups || [];
+    window._retail3DCleanups.push(() => {
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onEnd);
+        window.removeEventListener('touchmove', onMove);
+        window.removeEventListener('touchend', onEnd);
+        stage._hasRetailDrag = false;
+    });
 };
 
 // ==================================================
@@ -14136,6 +14409,9 @@ window.renderCarrefourPremiumTable3D = function(storeName) {
 
 
 window.renderVisualTableMockup = function(clusterId) {
+    if (typeof window.cleanupRetail3DInstances === 'function') {
+        window.cleanupRetail3DInstances();
+    }
     const container = document.getElementById('visual-planogram-diagram-container');
     if (!container) return;
 
@@ -15770,7 +16046,9 @@ window.syncWithFeishuLive = async function(silent = false) {
         if (res && res.success) {
             window.applyLiveSheetPull(res, { silent });
         } else {
-            if (!silent) window.showToast('Nube verificada: Todos los terminales e IMEIs están al día.', 'success');
+            if (!silent) {
+                window.showToast(`⚠️ No se pudo sincronizar con Google Sheets: ${(res && (res.message || res.error)) || 'Error de respuesta'}`, 'warning');
+            }
         }
     } catch (err) {
         console.warn('Error sincronizando con la nube:', err);
@@ -15820,6 +16098,21 @@ window.saveImeiChanges = async function() {
                     timestamp: new Date().toISOString()
                 }));
 
+                let cloudSyncedAll = true;
+                let failedCount = 0;
+                const syncSingleFallback = async (itemsToSync) => {
+                    for (const d of itemsToSync) {
+                        const sRes = await window.syncDeviceToFeishu(d, activeStore);
+                        if (sRes && sRes.success) {
+                            d.imeiOriginal = d.imei;
+                        } else {
+                            cloudSyncedAll = false;
+                            failedCount++;
+                        }
+                    }
+                    saveImeiDbLocally();
+                };
+
                 try {
                     const res = await callApi({ 
                         action: 'bulkUpdateFeishuImeis', 
@@ -15827,20 +16120,38 @@ window.saveImeiChanges = async function() {
                         usuario: currentUser.email || currentUser.nombre || 'Visual App' 
                     });
                     if (res && res.success) {
-                        modified.forEach(d => { d.imeiOriginal = d.imei; });
+                        const failedIdxSet = new Set(Array.isArray(res.failedItems) ? res.failedItems.map(f => f.index) : []);
+                        modified.forEach((d, idx) => {
+                            if (!failedIdxSet.has(idx)) {
+                                d.imeiOriginal = d.imei;
+                            } else {
+                                cloudSyncedAll = false;
+                                failedCount++;
+                            }
+                        });
                         saveImeiDbLocally();
-                        window.showToast(`¡${modified.length} terminales guardados y actualizados en Google Sheets (LDUS DUMMY STOCK)!`, 'success');
-                    } else {
-                        for (const d of modified) {
-                            await window.syncDeviceToFeishu(d, activeStore);
+                        if (failedCount === 0) {
+                            window.showToast(`¡${modified.length} terminales guardados y actualizados en Google Sheets (LDUS DUMMY STOCK)!`, 'success');
+                        } else {
+                            window.showToast(`⚠️ Guardado local OK, pero ${failedCount} de ${modified.length} filas fallaron al sincronizar en Google Sheets.`, 'warning');
                         }
+                    } else {
+                        await syncSingleFallback(modified);
                     }
                 } catch(bulkErr) {
                     console.warn('Error en bulk sync, intentando individual:', bulkErr);
-                    for (const d of modified) {
-                        await window.syncDeviceToFeishu(d, activeStore);
-                    }
+                    await syncSingleFallback(modified);
                 }
+
+                // Actualizar métricas de Dashboard inmediatamente
+                if (typeof window.updateDashboardImeisWidget === 'function') {
+                    window.updateDashboardImeisWidget();
+                }
+
+                if (!cloudSyncedAll && failedCount > 0) {
+                    window.showToast(`⚠️ Guardado local OK, pero ${failedCount} cambios quedaron pendientes de sincronizar en la nube.`, 'warning');
+                }
+                return;
             }
         }
 
@@ -15849,7 +16160,7 @@ window.saveImeiChanges = async function() {
             window.updateDashboardImeisWidget();
         }
 
-        window.showToast("¡Base de datos de IMEIs guardada correctamente y sincronizada en la nube!", "success");
+        window.showToast("¡Base de datos de IMEIs guardada correctamente en local!", "success");
     } catch(e) {
         console.error("Error saving IMEI db:", e);
         alert("Error al guardar en el almacenamiento.");

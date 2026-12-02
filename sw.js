@@ -1,12 +1,11 @@
-const CACHE_NAME = 'xiaomi-visual-app-v235';
+const CACHE_NAME = 'xiaomi-visual-app-v236';
 const urlsToCache = [
     './img/posm/toptable_alcampo_crf_note15.png',
     './img/posm/lightbox_alcampo_crf_note15.png',
     './img/posm/cabecera_crf_premium_note15.png',
   './index.html',
-  './main_v130.js?v=235',
-  './style_v128.css?v=235',
-  './stores_imei_real.js?v=235',
+  './main_v130.js?v=236',
+  './style_v128.css?v=236',
   './devices.json',
   './manifest.json',
   './logo.png',
@@ -84,7 +83,7 @@ const urlsToCache = [
 ];
 
 self.addEventListener('install', event => {
-  self.skipWaiting();
+  // No llamar a skipWaiting() aquí para respetar la confirmación del usuario en el banner/modal de actualización
   event.waitUntil(
     caches.open(CACHE_NAME)
       .then(cache => cache.addAll(urlsToCache))
@@ -100,13 +99,30 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // Para páginas de navegación (HTML principal), intentar siempre red primero
+  // Excluir peticiones no-GET, llamadas al backend GAS/Google Drive y orígenes externos para nunca cachear APIs ni respuestas opacas
+  const reqUrl = event.request.url || '';
+  let reqOrigin = '';
+  try { reqOrigin = new URL(reqUrl).origin; } catch (e) {}
+  if (
+    event.request.method !== 'GET' ||
+    reqUrl.includes('script.google.com') ||
+    reqUrl.includes('script.googleusercontent.com') ||
+    reqUrl.includes('drive.google.com') ||
+    reqUrl.includes('docs.google.com') ||
+    (reqOrigin && reqOrigin !== self.location.origin)
+  ) {
+    return;
+  }
+
+  // Para páginas de navegación (HTML principal), intentar siempre red primero y cachear solo 200 same-origin
   if (event.request.mode === 'navigate') {
     event.respondWith(
       fetch(event.request)
         .then(response => {
-          const clone = response.clone();
-          caches.open(CACHE_NAME).then(cache => cache.put(event.request, clone));
+          if (response && response.status === 200 && response.type === 'basic') {
+            const clone = response.clone();
+            caches.open(CACHE_NAME).then(cache => cache.put(event.request, clone));
+          }
           return response;
         })
         .catch(() => caches.match('./index.html'))
@@ -115,11 +131,11 @@ self.addEventListener('fetch', event => {
   }
 
   // Para scripts y estilos: Red primero (para asegurar versiones actualizadas al instante) y fallback a caché si offline
-  if (event.request.destination === 'script' || event.request.destination === 'style' || event.request.url.includes('.js') || event.request.url.includes('.css')) {
+  if (event.request.destination === 'script' || event.request.destination === 'style' || reqUrl.includes('.js') || reqUrl.includes('.css')) {
     event.respondWith(
       fetch(event.request)
         .then(response => {
-          if (response && response.status === 200) {
+          if (response && response.status === 200 && response.type === 'basic') {
             const clone = response.clone();
             caches.open(CACHE_NAME).then(cache => cache.put(event.request, clone));
           }
@@ -130,20 +146,22 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // Para el resto de recursos: Caché primero, fallback a red
+  // Para el resto de recursos locales: Caché primero, fallback a red con .catch() seguro
   event.respondWith(
     caches.match(event.request, { ignoreSearch: false })
       .then(response => {
         if (response) {
           return response;
         }
-        return fetch(event.request).then(netRes => {
-          if (netRes && netRes.status === 200 && event.request.method === 'GET' && !event.request.url.includes('script.google.com')) {
-            const clone = netRes.clone();
-            caches.open(CACHE_NAME).then(cache => cache.put(event.request, clone));
-          }
-          return netRes;
-        });
+        return fetch(event.request)
+          .then(netRes => {
+            if (netRes && netRes.status === 200 && netRes.type === 'basic') {
+              const clone = netRes.clone();
+              caches.open(CACHE_NAME).then(cache => cache.put(event.request, clone));
+            }
+            return netRes;
+          })
+          .catch(() => caches.match(event.request) || new Response('Offline', { status: 503, statusText: 'Service Unavailable' }));
       })
   );
 });
