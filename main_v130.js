@@ -68,7 +68,7 @@ window.ensureStoresImeiDataLoaded = function() {
             return;
         }
         const script = document.createElement('script');
-        script.src = 'stores_imei_real.js?v=236';
+        script.src = 'stores_imei_real.js?v=237';
         script.async = true;
         script.onload = () => resolve(window.REAL_STORES_DATA || null);
         script.onerror = (err) => {
@@ -7846,12 +7846,7 @@ window.normalizeDeviceModelName = function(name) {
 APP_CONFIG.imeiDatabase = {};
 window.currentImeiJustificationContext = null;
 
-// Inicialización inmediata de la base de datos de IMEIs para coherencia en Dashboard
-if (typeof initLocalImeiDatabase === 'function') {
-    initLocalImeiDatabase();
-}
-
-// Base de datos de tiendas de respaldo para trabajo 100% local y offline
+// Base de datos de tiendas de respaldo para trabajo 100% local y offline (declarada antes de cualquier uso)
 const LOCAL_FALLBACK_STORES = [
     { nombre: "MediaMarkt Goya", cuenta: "MediaMarkt", rms: "MM001", Mesa: 2, "Top Table": "TOP TABLE", Columna: 2, Wall: 1, usuario: "Carlos Deniz" },
     { nombre: "MediaMarkt Plenilunio", cuenta: "MediaMarkt", rms: "MM002", Mesa: 3, "Top Table": "TOP TABLE", Columna: 3, Wall: 2, usuario: "Virginia Rodriguez" },
@@ -7866,6 +7861,11 @@ const LOCAL_FALLBACK_STORES = [
     { nombre: "Vodafone Fuencarral", cuenta: "Vodafone", rms: "VF401", Mesa: 1, "Top Table": "TOP TABLE", Columna: 0, Wall: 0, usuario: "Miguel Mata" },
     { nombre: "Orange Gran Vía", cuenta: "Orange", rms: "OR501", Mesa: 1, "Top Table": "TOP TABLE", Columna: 0, Wall: 0, usuario: "Fernando Torres" }
 ];
+
+// Inicialización inmediata solo si stores_imei_real.js ya está en memoria (evita poblar tiendas demo antes del login)
+if (window.REAL_STORES_DATA && typeof initLocalImeiDatabase === 'function') {
+    initLocalImeiDatabase();
+}
 
 // Función para normalizar nombres de cuentas y evitar discrepancias de mayúsculas o siglas
 function normalizeAccountName(cuenta) {
