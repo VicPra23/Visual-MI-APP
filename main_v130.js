@@ -68,7 +68,7 @@ window.ensureStoresImeiDataLoaded = function() {
             return;
         }
         const script = document.createElement('script');
-        script.src = 'stores_imei_real.js?v=237';
+        script.src = 'stores_imei_real.js?v=238';
         script.async = true;
         script.onload = () => resolve(window.REAL_STORES_DATA || null);
         script.onerror = (err) => {
