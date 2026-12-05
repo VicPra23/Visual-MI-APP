@@ -8436,3 +8436,249 @@ textarea {
     gap: 5px;
     box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
 }
+
+/* ==================================================
+   ESCÁNER DE CÓDIGOS DE BARRAS Y CÁMARA OCR DE IMEI
+   ================================================== */
+.btn-row-scan {
+    background: #fff7ed;
+    color: #ea580c;
+    border: 1px solid #fed7aa;
+    box-shadow: 0 1px 3px rgba(234, 88, 12, 0.12);
+    padding: 6px 10px;
+    border-radius: 10px;
+    font-weight: 700;
+    font-size: 13px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    transition: all 0.18s ease;
+}
+.btn-row-scan:hover {
+    background: #ffedd5;
+    border-color: var(--mi-orange);
+    transform: translateY(-1px);
+}
+.btn-row-scan:active {
+    transform: translateY(0);
+}
+
+.btn-inspector-scan-imei {
+    background: rgba(255, 103, 0, 0.18);
+    color: #fdba74;
+    border: 1.5px solid rgba(255, 103, 0, 0.45);
+    border-radius: 10px;
+    padding: 9px 12px;
+    font-size: 14px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    transition: all 0.18s ease;
+}
+.btn-inspector-scan-imei:hover {
+    background: rgba(255, 103, 0, 0.32);
+    color: #fff;
+    border-color: var(--mi-orange);
+}
+
+.imei-scanner-modal-card {
+    background: #ffffff;
+    border-radius: 20px;
+    max-width: 520px;
+    width: 100%;
+    max-height: 94vh;
+    overflow-y: auto;
+    padding: 18px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.4);
+    border-top: 5px solid var(--mi-orange);
+}
+
+.imei-scanner-mode-bar {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+.imei-scanner-mode-pill {
+    border: 1.5px solid #e2e8f0;
+    background: #f8fafc;
+    color: #475569;
+    border-radius: 10px;
+    padding: 8px 10px;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    transition: all 0.18s ease;
+}
+.imei-scanner-mode-pill.active {
+    background: #fff7ed;
+    border-color: var(--mi-orange);
+    color: #c2410c;
+    box-shadow: 0 2px 8px rgba(255, 103, 0, 0.16);
+}
+
+.imei-scanner-viewport {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 10;
+    min-height: 220px;
+    max-height: 340px;
+    background: #090d16;
+    border-radius: 14px;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.imei-scanner-viewport video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.imei-scanner-reticle {
+    position: absolute;
+    left: 8%;
+    right: 8%;
+    top: 26%;
+    bottom: 26%;
+    pointer-events: none;
+    border-radius: 8px;
+    box-shadow: 0 0 0 999px rgba(9, 13, 22, 0.42);
+}
+.imei-scanner-reticle .reticle-corner {
+    position: absolute;
+    width: 22px;
+    height: 22px;
+    border-color: var(--mi-orange);
+    border-style: solid;
+}
+.imei-scanner-reticle .reticle-corner.tl { top: -2px; left: -2px; border-width: 3px 0 0 3px; border-top-left-radius: 8px; }
+.imei-scanner-reticle .reticle-corner.tr { top: -2px; right: -2px; border-width: 3px 3px 0 0; border-top-right-radius: 8px; }
+.imei-scanner-reticle .reticle-corner.bl { bottom: -2px; left: -2px; border-width: 0 0 3px 3px; border-bottom-left-radius: 8px; }
+.imei-scanner-reticle .reticle-corner.br { bottom: -2px; right: -2px; border-width: 0 3px 3px 0; border-bottom-right-radius: 8px; }
+
+.imei-scanner-laser {
+    position: absolute;
+    left: 6px;
+    right: 6px;
+    height: 2px;
+    background: linear-gradient(90deg, transparent, #ff6700, #fb923c, #ff6700, transparent);
+    box-shadow: 0 0 10px rgba(255, 103, 0, 0.85);
+    animation: imeiLaserSweep 2s ease-in-out infinite;
+}
+@keyframes imeiLaserSweep {
+    0%, 100% { top: 14%; opacity: 0.7; }
+    50% { top: 84%; opacity: 1; }
+}
+
+.imei-scanner-status {
+    margin-top: 10px;
+    padding: 8px 12px;
+    border-radius: 10px;
+    background: #f1f5f9;
+    color: #334155;
+    font-size: 12px;
+    font-weight: 600;
+    text-align: center;
+}
+.imei-scanner-status.is-warn {
+    background: #fffbeb;
+    color: #b45309;
+    border: 1px solid #fde68a;
+}
+.imei-scanner-status.is-error {
+    background: #fef2f2;
+    color: #b91c1c;
+    border: 1px solid #fecaca;
+}
+.imei-scanner-status.is-ok {
+    background: #f0fdf4;
+    color: #15803d;
+    border: 1px solid #bbf7d0;
+}
+
+.imei-scanner-candidates {
+    margin-top: 10px;
+    padding: 10px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+}
+.imei-candidate-pill {
+    border: 1.5px solid #fed7aa;
+    background: #fff7ed;
+    color: #9a3412;
+    font-family: 'Consolas', monospace;
+    font-size: 13px;
+    font-weight: 800;
+    padding: 7px 12px;
+    border-radius: 10px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+.imei-candidate-pill:hover {
+    background: var(--mi-orange);
+    color: #fff;
+    border-color: var(--mi-orange);
+}
+
+.imei-scanner-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 12px;
+}
+.imei-scanner-tool-btn {
+    flex: 1;
+    min-width: 120px;
+    padding: 9px 12px;
+    border-radius: 10px;
+    border: 1px solid #cbd5e1;
+    background: #fff;
+    color: #334155;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    transition: all 0.15s ease;
+}
+.imei-scanner-tool-btn.primary {
+    background: linear-gradient(135deg, #ff7a1a 0%, #ea580c 100%);
+    color: #fff;
+    border-color: transparent;
+    box-shadow: 0 3px 10px rgba(234, 88, 12, 0.25);
+}
+.imei-scanner-tool-btn.is-active {
+    background: #fef3c7;
+    color: #b45309;
+    border-color: #f59e0b;
+}
+
+.imei-scanner-footer {
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid #e2e8f0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}

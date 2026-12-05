@@ -3,7 +3,7 @@
  */
 
 const APP_CONFIG = {
-    scriptUrl: 'https://script.google.com/macros/s/AKfycbwjsppAQNG-Jyn_Lkrccs9iY3Egagpr6dLrS0h7f-2iM-elg0BnVCFercqE4STFbwMF4w/exec',
+    scriptUrl: 'https://script.google.com/macros/s/AKfycbzqqJU22eH9TT7ksgPN_mbm2oBSmDTYzhKa9mc9UTiLMBUKF8KWL8GwCvXdb-AZWChU9A/exec',
     currentUser: null,
     currentReport: {
         category: '',
@@ -68,7 +68,7 @@ window.ensureStoresImeiDataLoaded = function() {
             return;
         }
         const script = document.createElement('script');
-        script.src = 'stores_imei_real.js?v=238';
+        script.src = 'stores_imei_real.js?v=240';
         script.async = true;
         script.onload = () => resolve(window.REAL_STORES_DATA || null);
         script.onerror = (err) => {
@@ -9060,6 +9060,9 @@ window.renderStoreImeis = function() {
                 const safeStoreAttr = escapeHtml(storeName);
                 const safeDevIdJs = escapeHtml(escapeJsString(dev.id));
                 const safeStoreJs = escapeHtml(escapeJsString(storeName));
+                const safeModelJs = escapeHtml(escapeJsString(dev.modelo || ''));
+                const isNonPhoneModel = /\b(pad|watch|band|buds|clip)\b/i.test(String(dev.modelo || ''));
+                const scanMode = isNonPhoneModel ? 'any' : 'imei';
                 imeiFieldHtml = `
                     <div style="display: flex; gap: 6px; align-items: center; width: 100%;">
                         <input type="text" 
@@ -9075,6 +9078,12 @@ window.renderStoreImeis = function() {
                             onchange="window.handleImeiFieldChange('${safeStoreJs}', '${safeDevIdJs}', this)"
                             title="${hasImei ? 'IMEI Asignado: ' + safeVal : 'Pendiente de rellenar'}"
                             style="flex: 1; min-width: 0;">
+                        <button type="button" 
+                            class="btn-row-scan" 
+                            onclick="window.openImeiScanner({ targetInputId: 'input-imei-${safeDevIdJs}', storeName: '${safeStoreJs}', devId: '${safeDevIdJs}', title: 'Escanear · ${safeModelJs}', mode: '${scanMode}', canAutoSave: true })" 
+                            title="Escanear código de barras o cámara (IMEI)">
+                            <i class="fas fa-barcode"></i>
+                        </button>
                         <button type="button" 
                             id="btn-save-row-${safeDevIdAttr}" 
                             class="btn-row-save" 
@@ -9901,6 +9910,10 @@ window.saveSingleRowImei = async function(storeName, devId) {
     // Sincronizar en segundo plano con Google Sheets (LDUS DUMMY STOCK)
     window.syncDeviceToFeishu(dev, storeName).then(res => {
         if (res && res.success) {
+            if (res && res.row && !dev.excelRow) {
+                dev.excelRow = res.row;
+                saveImeiDbLocally();
+            }
             const rowTxt = (res.row || dev.excelRow) ? ` (Celda G${res.row || dev.excelRow})` : '';
             window.showToast(`¡IMEI guardado en Google Sheets${rowTxt}! (${dev.modelo})`, 'success');
         } else {
@@ -10061,6 +10074,7 @@ window.submitImeiAction = async function(event) {
             dev.motivoCambio = motivoStr;
             dev.observacionCambio = observaciones;
             dev.fechaModificacion = todayFormatted;
+            if (res.targetRow) dev.excelRow = res.targetRow;
         }
 
         saveImeiDbLocally();
@@ -11802,6 +11816,10 @@ window.renderInspectorTerminalMgmt = function(storeName, model, themeClass, type
         </div>
     `;
 
+    const isInspectorNonPhone = /\b(pad|watch|band|buds|clip)\b/i.test(String(activeDev.modelo || model || ''));
+    const inspectorScanMode = isInspectorNonPhone ? 'any' : 'imei';
+    const safeInspectorModelJs = escapeHtml(escapeJsString(activeDev.modelo || model || ''));
+
     // Tarjeta interactiva de IMEI
     if (isLdu) {
         if (!hasImei) {
@@ -11818,6 +11836,9 @@ window.renderInspectorTerminalMgmt = function(storeName, model, themeClass, type
                     </p>
                     <div class="inspector-imei-input-group">
                         <input type="text" id="inspector-input-imei" class="inspector-imei-input" placeholder="Ej. 864209061234567" maxlength="20" autocomplete="off" onkeydown="if(event.key==='Enter') window.saveInspectorDeviceImei('${safeStore}', '${activeDevId}')">
+                        <button type="button" class="btn-inspector-scan-imei" onclick="window.openImeiScanner({ targetInputId: 'inspector-input-imei', storeName: '${safeStore}', devId: '${activeDevId}', isInspector: true, title: 'Escanear · ${safeInspectorModelJs}', mode: '${inspectorScanMode}', canAutoSave: true })" title="Escanear código de barras o cámara">
+                            <i class="fas fa-barcode"></i>
+                        </button>
                         <button type="button" class="btn-inspector-save-imei" onclick="window.saveInspectorDeviceImei('${safeStore}', '${activeDevId}')">
                             <i class="fas fa-save"></i> Guardar IMEI
                         </button>
@@ -11845,6 +11866,9 @@ window.renderInspectorTerminalMgmt = function(storeName, model, themeClass, type
                     </div>
                     <div id="inspector-imei-edit-box" style="display: none; margin-top: 10px;" class="inspector-imei-input-group">
                         <input type="text" id="inspector-input-imei" class="inspector-imei-input" value="${cleanImei}" maxlength="20" autocomplete="off" onkeydown="if(event.key==='Enter') window.saveInspectorDeviceImei('${safeStore}', '${activeDevId}')">
+                        <button type="button" class="btn-inspector-scan-imei" onclick="window.openImeiScanner({ targetInputId: 'inspector-input-imei', storeName: '${safeStore}', devId: '${activeDevId}', isInspector: true, title: 'Escanear · ${safeInspectorModelJs}', mode: '${inspectorScanMode}', canAutoSave: true })" title="Escanear código de barras o cámara">
+                            <i class="fas fa-barcode"></i>
+                        </button>
                         <button type="button" class="btn-inspector-save-imei" onclick="window.saveInspectorDeviceImei('${safeStore}', '${activeDevId}')">
                             <i class="fas fa-save"></i> Guardar
                         </button>
@@ -11870,6 +11894,9 @@ window.renderInspectorTerminalMgmt = function(storeName, model, themeClass, type
                 ${hasImei ? `<div id="inspector-imei-display-box" style="font-family: 'Consolas', monospace; font-size: 15px; font-weight: 700; color: #ffffff; letter-spacing: 1.5px; margin: 6px 0;">IMEI: ${cleanImei}</div>` : ''}
                 <div id="inspector-imei-edit-box" style="${hasImei ? 'display: none;' : 'display: none;'} margin-top: 8px;" class="inspector-imei-input-group">
                     <input type="text" id="inspector-input-imei" class="inspector-imei-input" placeholder="IMEI opcional..." value="${cleanImei}" maxlength="20" onkeydown="if(event.key==='Enter') window.saveInspectorDeviceImei('${safeStore}', '${activeDevId}')">
+                    <button type="button" class="btn-inspector-scan-imei" onclick="window.openImeiScanner({ targetInputId: 'inspector-input-imei', storeName: '${safeStore}', devId: '${activeDevId}', isInspector: true, title: 'Escanear · ${safeInspectorModelJs}', mode: '${inspectorScanMode}', canAutoSave: true })" title="Escanear código de barras o cámara">
+                        <i class="fas fa-barcode"></i>
+                    </button>
                     <button type="button" class="btn-inspector-save-imei" onclick="window.saveInspectorDeviceImei('${safeStore}', '${activeDevId}')">
                         <i class="fas fa-save"></i> Guardar
                     </button>
@@ -11978,6 +12005,10 @@ window.saveInspectorDeviceImei = async function(storeName, devId) {
     // Sincronizar en segundo plano con Google Sheets
     window.syncDeviceToFeishu(dev, storeName).then(res => {
         if (res && res.success) {
+            if (res.row && !dev.excelRow) {
+                dev.excelRow = res.row;
+                saveImeiDbLocally();
+            }
             const rowTxt = (res.row || dev.excelRow) ? ` (Fila ${res.row || dev.excelRow})` : '';
             window.showToast(`¡IMEI sincronizado con Google Sheets${rowTxt}!`, 'success');
         } else {
@@ -17222,10 +17253,860 @@ window.exportHojaRutaExcel = async function() {
         alert("Error al generar el archivo Excel de la Hoja de Ruta.");
     }
 };
-// Garantizar inicialización completa e inmediata de la BD de IMEIs para Dashboard
-if (typeof initLocalImeiDatabase === 'function') {
+// Garantizar inicialización completa e inmediata solo si el maestro ya está cargado
+if (window.REAL_STORES_DATA && typeof initLocalImeiDatabase === 'function') {
     initLocalImeiDatabase();
 }
+
+// ==================================================
+// ESCÁNER HÍBRIDO DE CÓDIGOS DE BARRAS + CÁMARA OCR (IMEI / S/N)
+// ==================================================
+window.isValidImeiLuhn = function(val) {
+    const s = String(val || '').trim();
+    if (!/^\d{15}$/.test(s)) return false;
+    let sum = 0;
+    for (let i = 0; i < 15; i++) {
+        let d = parseInt(s[i], 10);
+        if (i % 2 === 1) {
+            d *= 2;
+            if (d > 9) d -= 9;
+        }
+        sum += d;
+    }
+    return (sum % 10) === 0;
+};
+
+window.extractImeiCandidates = function(rawText, mode = 'imei', options = {}) {
+    const text = String(rawText || '').trim();
+    if (!text) return { candidates: [], rejectedReason: null };
+
+    if (mode === 'any') {
+        // Limpiar prefijos habituales (IMEI:, S/N:, SN:) manteniendo alfanuméricos y guiones
+        const cleaned = text.replace(/^(IMEI\d*|S\/?N)\s*[:#-]?\s*/i, '').trim();
+        const compact = cleaned.split(/\r?\n/)[0].trim().slice(0, 32);
+        return compact.length >= 4
+            ? { candidates: [compact], rejectedReason: null }
+            : { candidates: [], rejectedReason: 'too_short' };
+    }
+
+    const digitsOnly = text.replace(/\D/g, '');
+    if (options.isBarcode && /^\d{13}$/.test(digitsOnly)) {
+        return { candidates: [], rejectedReason: 'ean13', raw: digitsOnly };
+    }
+
+    // Buscar secuencias de exactamente 15 dígitos en una misma línea (admitiendo espacios horizontales o guiones, nunca saltos de línea)
+    const pattern = /(?:^|[^\d])(\d(?:[ \t-]?\d){14})(?=[^\d]|$)/g;
+    const rawMatches = [];
+    let match;
+    while ((match = pattern.exec(text)) !== null) {
+        const clean15 = match[1].replace(/\D/g, '');
+        if (/^\d{15}$/.test(clean15) && !rawMatches.includes(clean15)) {
+            rawMatches.push(clean15);
+        }
+    }
+
+    // Si es un bloque compacto continuo sin límites claros (p.ej. código largo)
+    if (rawMatches.length === 0 && /^\d{15}$/.test(digitsOnly)) {
+        rawMatches.push(digitsOnly);
+    }
+
+    const validLuhn = rawMatches.filter(c => window.isValidImeiLuhn(c));
+    if (validLuhn.length > 0) {
+        return { candidates: validLuhn, rejectedReason: null };
+    }
+
+    // Permitir coincidencia de 15 dígitos sin Luhn solo si está etiquetada explícitamente como IMEI (p.ej. lectura OCR manual)
+    if (!options.isBarcode && rawMatches.length > 0 && /\bIMEI/i.test(text)) {
+        return { candidates: rawMatches, rejectedReason: null };
+    }
+
+    return {
+        candidates: [],
+        rejectedReason: rawMatches.length > 0 ? 'invalid_luhn' : (/^\d{12,14}$/.test(digitsOnly) ? 'ean_or_short' : 'no_imei')
+    };
+};
+
+window.ImeiScanner = {
+    state: {
+        isOpen: false,
+        ctx: null,
+        mode: 'imei',
+        stream: null,
+        rafId: null,
+        detector: null,
+        html5Qr: null,
+        torchEnabled: false,
+        track: null,
+        isBusyOcr: false,
+        lastScanTs: 0,
+        lastBarcodeValue: '',
+        keydownHandler: null,
+        visibilityHandler: null
+    },
+    _scriptPromises: {},
+
+    _loadExternalScriptOnce(url, globalCheckFn) {
+        try {
+            if (typeof globalCheckFn === 'function' && globalCheckFn()) {
+                return Promise.resolve(true);
+            }
+        } catch (e) {}
+        if (this._scriptPromises[url]) return this._scriptPromises[url];
+
+        this._scriptPromises[url] = new Promise((resolve, reject) => {
+            if (typeof document === 'undefined' || !document.head) {
+                reject(new Error('DOM no disponible para cargar script externo'));
+                return;
+            }
+            const script = document.createElement('script');
+            script.src = url;
+            script.async = true;
+            script.onload = () => resolve(true);
+            script.onerror = () => {
+                delete this._scriptPromises[url];
+                reject(new Error('No se pudo descargar ' + url));
+            };
+            document.head.appendChild(script);
+        });
+        return this._scriptPromises[url];
+    },
+
+    _setStatus(msg, tone = '') {
+        const el = document.getElementById('imei-scanner-status');
+        if (!el) return;
+        el.textContent = msg;
+        el.className = 'imei-scanner-status' + (tone ? ' is-' + tone : '');
+    },
+
+    _renderCandidates(candidates) {
+        const box = document.getElementById('imei-scanner-candidates');
+        if (!box) return;
+        if (!candidates || candidates.length === 0) {
+            box.style.display = 'none';
+            box.innerHTML = '';
+            return;
+        }
+        box.style.display = 'flex';
+        const labelHtml = `<span style="width: 100%; font-size: 11px; font-weight: 700; color: #475569;">Detectados ${candidates.length} IMEIs (pulsa uno para aplicarlo):</span>`;
+        const pillsHtml = candidates.map((c, idx) => {
+            const safeVal = escapeHtml(c);
+            const safeJs = escapeHtml(escapeJsString(c));
+            return `<button type="button" class="imei-candidate-pill" onclick="window.ImeiScanner._applyScannedValue('${safeJs}')"><i class="fas fa-check-circle"></i> IMEI ${idx + 1}: ${safeVal}</button>`;
+        }).join('');
+        box.innerHTML = labelHtml + pillsHtml;
+    },
+
+    _playBeepAndVibrate() {
+        try {
+            if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+                navigator.vibrate(80);
+            }
+        } catch (e) {}
+        try {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (!AudioCtx) return;
+            const ctx = new AudioCtx();
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(1046.5, ctx.currentTime);
+            gain.gain.setValueAtTime(0.08, ctx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.11);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start();
+            osc.stop(ctx.currentTime + 0.12);
+            setTimeout(() => { try { ctx.close(); } catch (e) {} }, 220);
+        } catch (e) {}
+    },
+
+    async _stopAllCapture() {
+        const st = this.state;
+        if (st.rafId) {
+            try { cancelAnimationFrame(st.rafId); } catch (e) {}
+            st.rafId = null;
+        }
+        if (st.stream) {
+            try {
+                st.stream.getTracks().forEach(t => { try { t.stop(); } catch (e) {} });
+            } catch (e) {}
+            st.stream = null;
+        }
+        st.track = null;
+        st.torchEnabled = false;
+        const torchBtn = document.getElementById('btn-scanner-torch');
+        if (torchBtn) {
+            torchBtn.style.display = 'none';
+            torchBtn.classList.remove('is-active');
+        }
+        const video = document.getElementById('imei-scanner-video');
+        if (video) {
+            try { video.pause(); } catch (e) {}
+            video.srcObject = null;
+            video.style.display = 'block';
+        }
+        if (st.html5Qr) {
+            try { await st.html5Qr.stop(); } catch (e) {}
+            try { st.html5Qr.clear(); } catch (e) {}
+            st.html5Qr = null;
+        }
+        const html5Host = document.getElementById('imei-scanner-html5-host');
+        if (html5Host) {
+            html5Host.style.display = 'none';
+            html5Host.innerHTML = '';
+        }
+    },
+
+    _handleDecodedRaw(rawText, source = 'barcode') {
+        const st = this.state;
+        if (!st.isOpen || !rawText) return;
+
+        const isBarcode = (source === 'barcode');
+        const res = window.extractImeiCandidates(rawText, st.mode, { isBarcode });
+
+        if (res.candidates.length === 1) {
+            this._applyScannedValue(res.candidates[0]);
+            return;
+        }
+        if (res.candidates.length > 1) {
+            this._playBeepAndVibrate();
+            this._renderCandidates(res.candidates);
+            this._setStatus(`Se detectaron ${res.candidates.length} IMEIs. Selecciona el que corresponda.`, 'ok');
+            return;
+        }
+
+        if (isBarcode && st.mode === 'imei') {
+            if (res.rejectedReason === 'ean13') {
+                this._setStatus(`EAN-13 detectado (${res.raw}). Apunta al código de barras de IMEI (15 dígitos).`, 'warn');
+            } else if (res.rejectedReason === 'invalid_luhn') {
+                this._setStatus('Código de 15 dígitos sin validación Luhn de IMEI. Cambia a modo "Libre" si es S/N.', 'warn');
+            }
+        }
+    },
+
+    _applyScannedValue(code) {
+        const st = this.state;
+        const ctx = st.ctx || {};
+        const cleanCode = String(code || '').trim();
+        if (!cleanCode) return;
+
+        this._playBeepAndVibrate();
+
+        const targetEl = ctx.targetInputId ? document.getElementById(ctx.targetInputId) : null;
+        if (targetEl) {
+            targetEl.value = cleanCode;
+            try { targetEl.dispatchEvent(new Event('input', { bubbles: true })); } catch (e) {}
+            try { targetEl.focus(); } catch (e) {}
+        }
+
+        const autoSaveCheckbox = document.getElementById('imei-scanner-autosave');
+        const shouldAutoSave = Boolean(ctx.canAutoSave && (!autoSaveCheckbox || autoSaveCheckbox.checked));
+
+        window.closeImeiScanner();
+
+        if (shouldAutoSave) {
+            if (ctx.isInspector && ctx.storeName && ctx.devId && typeof window.saveInspectorDeviceImei === 'function') {
+                window.saveInspectorDeviceImei(ctx.storeName, ctx.devId);
+            } else if (ctx.storeName && ctx.devId && typeof window.saveSingleRowImei === 'function') {
+                window.saveSingleRowImei(ctx.storeName, ctx.devId);
+            }
+        }
+
+        if (typeof ctx.onScanned === 'function') {
+            try { ctx.onScanned(cleanCode); } catch (e) {}
+        }
+
+        if (typeof window.showToast === 'function') {
+            window.showToast(`📷 Código capturado: ${cleanCode}`, 'success');
+        }
+    },
+
+    async _startCamera() {
+        const st = this.state;
+        if (!st.isOpen) return;
+
+        this._renderCandidates([]);
+
+        if (typeof navigator === 'undefined' || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            this._setStatus('Tu navegador no permite cámara en vivo. Usa "Foto / Galería" abajo.', 'warn');
+            return;
+        }
+
+        // Tier 1: BarcodeDetector nativo (Chrome/Edge/Android/Samsung Internet)
+        if ('BarcodeDetector' in window) {
+            try {
+                const desiredFormats = ['code_128', 'code_39', 'ean_13', 'itf', 'qr_code', 'data_matrix', 'codabar'];
+                let formats = desiredFormats;
+                if (typeof window.BarcodeDetector.getSupportedFormats === 'function') {
+                    const supported = await window.BarcodeDetector.getSupportedFormats();
+                    const intersection = desiredFormats.filter(f => supported.includes(f));
+                    if (intersection.length > 0) formats = intersection;
+                }
+                st.detector = new window.BarcodeDetector({ formats });
+
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: {
+                        facingMode: { ideal: 'environment' },
+                        width: { ideal: 1280 },
+                        height: { ideal: 720 }
+                    },
+                    audio: false
+                });
+
+                if (!st.isOpen) {
+                    stream.getTracks().forEach(t => t.stop());
+                    return;
+                }
+
+                st.stream = stream;
+                const video = document.getElementById('imei-scanner-video');
+                const html5Host = document.getElementById('imei-scanner-html5-host');
+                if (html5Host) html5Host.style.display = 'none';
+                if (video) {
+                    video.style.display = 'block';
+                    video.srcObject = stream;
+                    await video.play();
+                }
+
+                const videoTrack = stream.getVideoTracks()[0];
+                if (videoTrack) {
+                    st.track = videoTrack;
+                    try {
+                        const caps = typeof videoTrack.getCapabilities === 'function' ? videoTrack.getCapabilities() : {};
+                        if (caps.focusMode && caps.focusMode.includes('continuous')) {
+                            await videoTrack.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
+                        }
+                        if (caps.torch) {
+                            const torchBtn = document.getElementById('btn-scanner-torch');
+                            if (torchBtn) torchBtn.style.display = 'inline-flex';
+                        }
+                    } catch (capErr) {}
+                }
+
+                this._setStatus(
+                    st.mode === 'imei'
+                        ? 'Apunta al código de barras del IMEI o pulsa "Leer números (OCR)" si estás en *#06#.'
+                        : 'Modo Libre: apunta al código de barras, QR o etiqueta S/N.'
+                );
+
+                const scanLoop = async (ts) => {
+                    if (!st.isOpen || !st.detector || !video) return;
+                    if (!st.isBusyOcr && video.readyState >= 2 && ts - st.lastScanTs > 160) {
+                        st.lastScanTs = ts;
+                        try {
+                            const barcodes = await st.detector.detect(video);
+                            if (barcodes && barcodes.length > 0) {
+                                for (let i = 0; i < barcodes.length; i++) {
+                                    const rawVal = barcodes[i].rawValue;
+                                    if (rawVal) this._handleDecodedRaw(rawVal, 'barcode');
+                                    if (!st.isOpen) return;
+                                }
+                            }
+                        } catch (detErr) {}
+                    }
+                    if (st.isOpen) {
+                        st.rafId = requestAnimationFrame(scanLoop);
+                    }
+                };
+                st.rafId = requestAnimationFrame(scanLoop);
+                return;
+            } catch (nativeErr) {
+                console.warn('BarcodeDetector nativo no disponible o fallo iniciando stream:', nativeErr);
+                await this._stopAllCapture();
+                if (nativeErr && (nativeErr.name === 'NotAllowedError' || nativeErr.name === 'PermissionDeniedError')) {
+                    this._setStatus('Permiso de cámara denegado. Usa "Foto / Galería" o concede permiso en el navegador.', 'error');
+                    return;
+                }
+            }
+        }
+
+        // Tier 2: Fallback universal html5-qrcode (iOS Safari / Firefox / navegadores sin BarcodeDetector)
+        try {
+            this._setStatus('Cargando motor de escaneo compatible...', '');
+            await this._loadExternalScriptOnce(
+                'https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js',
+                () => typeof window.Html5Qrcode !== 'undefined'
+            );
+            if (!st.isOpen) return;
+
+            const video = document.getElementById('imei-scanner-video');
+            const html5Host = document.getElementById('imei-scanner-html5-host');
+            if (video) video.style.display = 'none';
+            if (html5Host) html5Host.style.display = 'block';
+
+            const html5Qr = new window.Html5Qrcode('imei-scanner-html5-host');
+            st.html5Qr = html5Qr;
+            await html5Qr.start(
+                { facingMode: 'environment' },
+                { fps: 10, qrbox: { width: 260, height: 120 } },
+                (decodedText) => {
+                    this._handleDecodedRaw(decodedText, 'barcode');
+                },
+                () => {}
+            );
+            this._setStatus(
+                st.mode === 'imei'
+                    ? 'Escáner activo: apunta al código de barras del IMEI o usa "Foto / Galería" / OCR.'
+                    : 'Escáner activo en Modo Libre.'
+            );
+        } catch (fallbackErr) {
+            console.warn('Fallback html5-qrcode fallido:', fallbackErr);
+            this._setStatus('No se pudo abrir la cámara en directo. Usa el botón "Foto / Galería".', 'warn');
+        }
+    }
+};
+
+window.openImeiScanner = function(opts = {}) {
+    const modal = document.getElementById('imei-scanner-modal');
+    if (!modal) {
+        if (typeof window.showToast === 'function') {
+            window.showToast('Modal de escáner no encontrado en el DOM.', 'error');
+        }
+        return;
+    }
+
+    const st = window.ImeiScanner.state;
+    if (st.isOpen) {
+        window.closeImeiScanner();
+    }
+
+    st.isOpen = true;
+    st.ctx = opts;
+    st.mode = opts.mode || 'imei';
+
+    const titleEl = document.getElementById('imei-scanner-title');
+    if (titleEl) titleEl.textContent = opts.title || 'Escanear IMEI';
+
+    const autoWrap = document.getElementById('imei-scanner-autosave-wrap');
+    const autoChk = document.getElementById('imei-scanner-autosave');
+    if (autoWrap) {
+        autoWrap.style.display = opts.canAutoSave ? 'flex' : 'none';
+    }
+    if (autoChk) {
+        const savedPref = localStorage.getItem('xiaomi_scanner_autosave');
+        autoChk.checked = savedPref === null ? true : (savedPref === 'true');
+    }
+
+    window.setImeiScannerMode(st.mode);
+
+    modal.style.display = 'flex';
+    modal.classList.remove('hidden');
+
+    st.keydownHandler = (e) => {
+        if (e.key === 'Escape') window.closeImeiScanner();
+    };
+    st.visibilityHandler = () => {
+        if (document.hidden && st.isOpen) window.closeImeiScanner();
+    };
+    document.addEventListener('keydown', st.keydownHandler);
+    document.addEventListener('visibilitychange', st.visibilityHandler);
+
+    window.ImeiScanner._startCamera();
+};
+
+window.closeImeiScanner = function() {
+    const st = window.ImeiScanner.state;
+    st.isOpen = false;
+    st.isBusyOcr = false;
+
+    if (st.keydownHandler) {
+        document.removeEventListener('keydown', st.keydownHandler);
+        st.keydownHandler = null;
+    }
+    if (st.visibilityHandler) {
+        document.removeEventListener('visibilitychange', st.visibilityHandler);
+        st.visibilityHandler = null;
+    }
+
+    window.ImeiScanner._stopAllCapture();
+
+    const modal = document.getElementById('imei-scanner-modal');
+    if (modal) {
+        modal.style.display = 'none';
+        modal.classList.add('hidden');
+    }
+};
+
+window.setImeiScannerMode = function(mode) {
+    const nextMode = (mode === 'any') ? 'any' : 'imei';
+    window.ImeiScanner.state.mode = nextMode;
+    const btnImei = document.getElementById('btn-scanner-mode-imei');
+    const btnAny = document.getElementById('btn-scanner-mode-any');
+    if (btnImei) btnImei.classList.toggle('active', nextMode === 'imei');
+    if (btnAny) btnAny.classList.toggle('active', nextMode === 'any');
+    window.ImeiScanner._renderCandidates([]);
+    if (window.ImeiScanner.state.stream || window.ImeiScanner.state.html5Qr) {
+        window.ImeiScanner._setStatus(
+            nextMode === 'imei'
+                ? 'Modo IMEI (15 dígitos Luhn): apunta al código de barras del IMEI o pulsa OCR.'
+                : 'Modo Libre activo: acepta cualquier código de barras o S/N (Pad, Watch, Buds).'
+        );
+    }
+};
+
+window.onImeiScannerAutoSaveToggle = function(checked) {
+    try {
+        localStorage.setItem('xiaomi_scanner_autosave', checked ? 'true' : 'false');
+    } catch (e) {}
+};
+
+window.toggleImeiScannerTorch = async function() {
+    const st = window.ImeiScanner.state;
+    if (!st.track) return;
+    try {
+        st.torchEnabled = !st.torchEnabled;
+        await st.track.applyConstraints({ advanced: [{ torch: st.torchEnabled }] });
+        const btn = document.getElementById('btn-scanner-torch');
+        if (btn) btn.classList.toggle('is-active', st.torchEnabled);
+    } catch (e) {
+        st.torchEnabled = false;
+        if (typeof window.showToast === 'function') {
+            window.showToast('La linterna no es compatible en este dispositivo.', 'info');
+        }
+    }
+};
+
+window.ImeiScanner._runOcrOnCanvas = async function(canvas) {
+    const st = this.state;
+    st.isBusyOcr = true;
+    const btnOcr = document.getElementById('btn-scanner-ocr');
+    if (btnOcr) btnOcr.disabled = true;
+
+    try {
+        this._setStatus('Cargando lector OCR de números (primera vez)...', '');
+        await this._loadExternalScriptOnce(
+            'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js',
+            () => typeof window.Tesseract !== 'undefined'
+        );
+        if (!st.isOpen) return;
+
+        this._setStatus('Leyendo dígitos del IMEI por cámara (OCR)...', '');
+        const whitelist = st.mode === 'imei' ? '0123456789IMEI: -\n' : '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-/: \n';
+        const result = await window.Tesseract.recognize(canvas, 'eng', {
+            tessedit_char_whitelist: whitelist
+        });
+        if (!st.isOpen) return;
+
+        const text = (result && result.data && result.data.text) ? result.data.text : '';
+        const parsed = window.extractImeiCandidates(text, st.mode, { isBarcode: false });
+        if (parsed.candidates.length === 1) {
+            this._applyScannedValue(parsed.candidates[0]);
+        } else if (parsed.candidates.length > 1) {
+            this._playBeepAndVibrate();
+            this._renderCandidates(parsed.candidates);
+            this._setStatus(`OCR detectó ${parsed.candidates.length} IMEIs. Pulsa el correcto.`, 'ok');
+        } else {
+            this._setStatus('OCR no encontró un IMEI de 15 dígitos claro. Acerca el encuadre o mejora la luz.', 'warn');
+        }
+    } catch (ocrErr) {
+        console.warn('Error ejecutando OCR:', ocrErr);
+        this._setStatus('Error en el lector OCR. Prueba con mejor enfoque o "Foto / Galería".', 'error');
+    } finally {
+        st.isBusyOcr = false;
+        if (btnOcr) btnOcr.disabled = false;
+    }
+};
+
+window.captureImeiWithOcr = async function() {
+    const st = window.ImeiScanner.state;
+    const video = document.getElementById('imei-scanner-video') || document.querySelector('#imei-scanner-html5-host video');
+    if (!video || video.readyState < 2 || !video.videoWidth) {
+        if (typeof window.showToast === 'function') {
+            window.showToast('Sin vídeo en directo: usa "Foto / Galería" para leer una captura.', 'info');
+        }
+        return;
+    }
+
+    const vw = video.videoWidth;
+    const vh = video.videoHeight;
+    // Recortar la franja central del visor para mejorar precisión y velocidad de OCR
+    const sx = Math.round(vw * 0.06);
+    const sy = Math.round(vh * 0.22);
+    const sw = Math.round(vw * 0.88);
+    const sh = Math.round(vh * 0.56);
+
+    const canvas = document.createElement('canvas');
+    canvas.width = sw;
+    canvas.height = sh;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(video, sx, sy, sw, sh, 0, 0, sw, sh);
+
+    // Preprocesado simple en escala de grises y contraste
+    try {
+        const imgData = ctx.getImageData(0, 0, sw, sh);
+        const d = imgData.data;
+        for (let i = 0; i < d.length; i += 4) {
+            const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+            const boosted = Math.max(0, Math.min(255, (lum - 128) * 1.45 + 128));
+            d[i] = boosted;
+            d[i + 1] = boosted;
+            d[i + 2] = boosted;
+        }
+        ctx.putImageData(imgData, 0, 0);
+    } catch (e) {}
+
+    await window.ImeiScanner._runOcrOnCanvas(canvas);
+};
+
+window.handleImeiScannerFile = async function(inputEl) {
+    const file = inputEl && inputEl.files && inputEl.files[0];
+    if (inputEl) inputEl.value = '';
+    if (!file) return;
+
+    const st = window.ImeiScanner.state;
+    window.ImeiScanner._setStatus('Analizando imagen...', '');
+
+    try {
+        // 1. Intentar decodificación de código de barras sobre la imagen
+        if ('BarcodeDetector' in window && typeof createImageBitmap === 'function') {
+            try {
+                const bitmap = await createImageBitmap(file);
+                const det = st.detector || new window.BarcodeDetector({ formats: ['code_128', 'code_39', 'ean_13', 'itf', 'qr_code', 'data_matrix'] });
+                const codes = await det.detect(bitmap);
+                if (codes && codes.length > 0) {
+                    for (let i = 0; i < codes.length; i++) {
+                        const res = window.extractImeiCandidates(codes[i].rawValue, st.mode, { isBarcode: true });
+                        if (res.candidates.length === 1) {
+                            window.ImeiScanner._applyScannedValue(res.candidates[0]);
+                            return;
+                        }
+                        if (res.candidates.length > 1) {
+                            window.ImeiScanner._playBeepAndVibrate();
+                            window.ImeiScanner._renderCandidates(res.candidates);
+                            window.ImeiScanner._setStatus('Imagen decodificada. Elige el IMEI correcto.', 'ok');
+                            return;
+                        }
+                    }
+                }
+            } catch (detImgErr) {}
+        }
+
+        // 2. Fallback OCR sobre la foto
+        const imgUrl = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = async () => {
+            try {
+                const maxSide = 1400;
+                const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+                const w = Math.max(1, Math.round(img.width * scale));
+                const h = Math.max(1, Math.round(img.height * scale));
+                const canvas = document.createElement('canvas');
+                canvas.width = w;
+                canvas.height = h;
+                const ctx = canvas.getContext('2d');
+                ctx.drawImage(img, 0, 0, w, h);
+                URL.revokeObjectURL(imgUrl);
+                await window.ImeiScanner._runOcrOnCanvas(canvas);
+            } catch (err) {
+                URL.revokeObjectURL(imgUrl);
+                window.ImeiScanner._setStatus('Error procesando la foto seleccionada.', 'error');
+            }
+        };
+        img.onerror = () => {
+            URL.revokeObjectURL(imgUrl);
+            window.ImeiScanner._setStatus('No se pudo abrir el archivo de imagen.', 'error');
+        };
+        img.src = imgUrl;
+    } catch (err) {
+        window.ImeiScanner._setStatus('Error leyendo la imagen seleccionada.', 'error');
+    }
+};
+
+// ==================================================
+// ALTA DE NUEVO TERMINAL EN MESA -> LDUS DUMMY STOCK
+// ==================================================
+window.openAddImeiDeviceModal = function() {
+    const storeSel = document.getElementById('imei-filter-tienda');
+    const storeInput = document.getElementById('imei-filter-tienda-input');
+    const activeStore = (storeSel && storeSel.value) || (storeInput && storeInput.value ? storeInput.value.trim() : '');
+    if (!activeStore) {
+        if (typeof window.showToast === 'function') {
+            window.showToast('Selecciona primero una tienda arriba para añadir un terminal a su mesa.', 'warning');
+        } else {
+            alert('Selecciona primero una tienda.');
+        }
+        return;
+    }
+
+    const modal = document.getElementById('add-imei-device-modal');
+    if (!modal) return;
+
+    document.getElementById('add-imei-store-name').value = activeStore;
+    document.getElementById('add-imei-store-label').textContent = activeStore;
+    document.getElementById('add-imei-tipologia').value = 'LDU';
+    document.getElementById('add-imei-code').value = '';
+    document.getElementById('add-imei-obs').value = '';
+    window.onAddImeiTipologyChange('LDU');
+
+    const modelSel = document.getElementById('add-imei-model');
+    if (modelSel) {
+        const namesSet = new Set([
+            'Xiaomi 18 Pro Max', 'Xiaomi 18 Pro', 'Xiaomi 17T Pro', 'Xiaomi 17T',
+            'Xiaomi 17 Ultra', 'Xiaomi 17', 'RN 17 Pro Max 5G', 'RN 17 Pro 5G',
+            'RN 17 5G', 'REDMI 17 5G', 'REDMI 17 4G', 'REDMI 15 C',
+            'Xiaomi Pad 8 Pro', 'Xiaomi Pad 8', 'REDMI Pad 2 Pro', 'REDMI Pad 2',
+            'Xiaomi Watch S5 46mm', 'Xiaomi Watch S5 45mm', 'Xiaomi Watch S5 41mm',
+            'Xiaomi Smart Band 11', 'Xiaomi Smart Band 11 Active', 'Xiaomi Clip',
+            'REDMI Watch 6', 'REDMI Watch 6 Active', 'REDMI Watch 6 Lite', 'REDMI Buds 8 Pro'
+        ]);
+        if (Array.isArray(APP_CONFIG.deviceCatalog)) {
+            APP_CONFIG.deviceCatalog.forEach(d => {
+                const n = d && (d.Modelo || d.modelo);
+                if (n && String(n).trim()) namesSet.add(String(n).trim());
+            });
+        }
+        modelSel.innerHTML = '';
+        Array.from(namesSet).forEach(name => {
+            const opt = document.createElement('option');
+            opt.value = name;
+            opt.textContent = name;
+            modelSel.appendChild(opt);
+        });
+        const optCustom = document.createElement('option');
+        optCustom.value = '__custom__';
+        optCustom.textContent = '✏️ Otro modelo (escribir manualmente)...';
+        modelSel.appendChild(optCustom);
+        window.onAddImeiModelChange(modelSel.value);
+    }
+
+    modal.style.display = 'flex';
+    modal.classList.remove('hidden');
+};
+
+window.closeAddImeiDeviceModal = function() {
+    const modal = document.getElementById('add-imei-device-modal');
+    if (modal) {
+        modal.style.display = 'none';
+        modal.classList.add('hidden');
+    }
+};
+
+window.onAddImeiTipologyChange = function(val) {
+    const isDummy = String(val || '').toLowerCase().includes('dummy');
+    const group = document.getElementById('add-imei-code-group');
+    const inp = document.getElementById('add-imei-code');
+    if (group) group.style.display = isDummy ? 'none' : 'block';
+    if (inp && isDummy) inp.value = '';
+};
+
+window.onAddImeiModelChange = function(val) {
+    const customInp = document.getElementById('add-imei-model-custom');
+    if (customInp) {
+        const isCustom = (val === '__custom__');
+        customInp.style.display = isCustom ? 'block' : 'none';
+        if (!isCustom) customInp.value = '';
+    }
+};
+
+window.openAddImeiModalScanner = function() {
+    const sel = document.getElementById('add-imei-model');
+    const customInp = document.getElementById('add-imei-model-custom');
+    const chosen = (sel && sel.value === '__custom__') ? (customInp ? customInp.value : '') : (sel ? sel.value : '');
+    const isNonPhone = /\b(pad|watch|band|buds|clip)\b/i.test(String(chosen || ''));
+    window.openImeiScanner({
+        targetInputId: 'add-imei-code',
+        title: `Escanear · ${chosen || 'Nuevo Terminal'}`,
+        mode: isNonPhone ? 'any' : 'imei',
+        canAutoSave: false
+    });
+};
+
+window.submitAddImeiDevice = async function(event) {
+    if (event) event.preventDefault();
+    const storeName = (document.getElementById('add-imei-store-name')?.value || '').trim();
+    const mesa = (document.getElementById('add-imei-mesa')?.value || 'Mesa 1').trim();
+    const tipologia = (document.getElementById('add-imei-tipologia')?.value || 'LDU').trim();
+    const modelSel = document.getElementById('add-imei-model')?.value || '';
+    const customMod = (document.getElementById('add-imei-model-custom')?.value || '').trim();
+    const modelo = (modelSel === '__custom__') ? customMod : modelSel;
+    const isDummy = tipologia.toLowerCase().includes('dummy');
+    const imei = isDummy ? '' : (document.getElementById('add-imei-code')?.value || '').trim();
+    const obs = (document.getElementById('add-imei-obs')?.value || '').trim();
+
+    if (!storeName || !modelo) {
+        alert('Debes indicar tienda y modelo.');
+        return;
+    }
+
+    const submitBtn = document.getElementById('btn-submit-add-imei');
+    const origHtml = submitBtn ? submitBtn.innerHTML : '';
+    if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Guardando en Sheets...';
+    }
+
+    try {
+        const allStores = (typeof getAllStoresList === 'function' ? getAllStoresList() : []) || [];
+        const storeMeta = allStores.find(s => normalizeString(s.nombre) === normalizeString(storeName)) || {};
+        const currentUser = APP_CONFIG.currentUser || {};
+
+        const res = await callApi({
+            action: 'addLdusStockDevice',
+            retailer: storeMeta.cuenta || '',
+            storeCode: storeMeta.rms || '',
+            tienda: storeName,
+            numMesas: Number(storeMeta.Mesa) || 1,
+            mesa: mesa,
+            modelo: modelo,
+            imei: imei,
+            tipologia: isDummy ? 'Dummy' : 'LDU',
+            isDummy: isDummy,
+            observaciones: obs,
+            tipoAccion: 'Alta nueva implantación',
+            usuario: currentUser.email || currentUser.nombre || 'Visual App'
+        });
+
+        if (!res || !res.success) {
+            throw new Error((res && (res.message || res.error)) || 'Error guardando nuevo terminal en Sheets');
+        }
+
+        if (!APP_CONFIG.imeiDatabase) APP_CONFIG.imeiDatabase = {};
+        if (!Array.isArray(APP_CONFIG.imeiDatabase[storeName])) APP_CONFIG.imeiDatabase[storeName] = [];
+        const list = APP_CONFIG.imeiDatabase[storeName];
+        const nextPos = list.filter(d => String(d.mesa || '') === mesa).length + 1;
+
+        list.push({
+            id: 'ADD_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
+            excelRow: res.row || '',
+            cuenta: storeMeta.cuenta || '',
+            rms: storeMeta.rms || '',
+            tienda: storeName,
+            numMesas: Number(storeMeta.Mesa) || 1,
+            mesa: mesa,
+            posicion: nextPos,
+            modelo: modelo,
+            codigo: '',
+            imei: imei,
+            imeiOriginal: imei,
+            isDummy: isDummy,
+            tipologia: isDummy ? 'Dummy' : 'LDU',
+            tipoAccion: 'Alta nueva implantación',
+            observacionCambio: obs,
+            fechaModificacion: new Date().toISOString().slice(0, 10)
+        });
+
+        if (typeof saveImeiDbLocally === 'function') saveImeiDbLocally();
+        window.closeAddImeiDeviceModal();
+
+        if (typeof window.renderStoreImeis === 'function') window.renderStoreImeis();
+        if (typeof window.calculateCampaignTotals === 'function') window.calculateCampaignTotals();
+        if (typeof window.updateDashboardImeisWidget === 'function') window.updateDashboardImeisWidget();
+
+        if (typeof window.showToast === 'function') {
+            window.showToast(`✅ ${modelo} añadido en LDUS DUMMY STOCK (Fila ${res.row || '-'})`, 'success');
+        }
+    } catch (err) {
+        console.error('Error añadiendo terminal:', err);
+        alert('Error al añadir el terminal en Google Sheets: ' + (err.message || err));
+    } finally {
+        if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.innerHTML = origHtml;
+        }
+    }
+};
+
+
 
 
 

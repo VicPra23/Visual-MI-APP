@@ -6,7 +6,8 @@ const CONFIG = {
   SS_ID: "1Xht-QU2wRpWNBgT0dqyJkfM9SHD610mhO9y-W3lzonM",
   DRIVE_FOLDER_ID: "1e5uJurcqaTgDGfgHlp2vKyWmpOFhV_-U",
   LOCK_TIMEOUT: 15000,
-  SESSION_TTL_SECONDS: 2592000 // 30 días
+  SESSION_TTL_SECONDS: 2592000, // 30 días en PropertiesService
+  CACHE_MAX_TTL_SECONDS: 21600  // Límite máximo documentado de CacheService (6 h)
 };
 
 function purgeExpiredSessions() {
@@ -42,8 +43,15 @@ function createSession(user) {
     expiresAt: Date.now() + CONFIG.SESSION_TTL_SECONDS * 1000
   };
   const serialized = JSON.stringify(session);
-  CacheService.getScriptCache().put('session:' + token, serialized, CONFIG.SESSION_TTL_SECONDS);
+  // Persistir primero en PropertiesService (fuente durable de 30 días)
   PropertiesService.getScriptProperties().setProperty('session:' + token, serialized);
+  // Guardar en CacheService acotado a <= 21600 s y sin abortar si CacheService falla
+  try {
+    const cacheTtl = Math.min(CONFIG.SESSION_TTL_SECONDS, CONFIG.CACHE_MAX_TTL_SECONDS || 21600);
+    CacheService.getScriptCache().put('session:' + token, serialized, cacheTtl);
+  } catch (cacheErr) {
+    console.warn('CacheService.put createSession warning:', cacheErr);
+  }
   return token;
 }
 
@@ -51,47 +59,132 @@ function requireSession(token) {
   if (!token) throw new Error('Sesión no válida o caducada');
   const key = 'session:' + token;
   const cache = CacheService.getScriptCache();
-  const serialized = cache.get(key) || PropertiesService.getScriptProperties().getProperty(key);
-  if (!serialized) throw new Error('Sesión no válida o caducada');
+  let serialized = null;
   try {
-    const session = JSON.parse(serialized);
-    if (!session.expiresAt || Date.now() > session.expiresAt) {
-      cache.remove(key);
-      PropertiesService.getScriptProperties().deleteProperty(key);
-      throw new Error('Sesión no válida o caducada');
-    }
-    // Normalmente se resuelve desde caché; Properties solo es respaldo ante
-    // una expulsión puntual de la caché.
-    cache.put(key, serialized, Math.max(1, Math.floor((session.expiresAt - Date.now()) / 1000)));
-    return session;
-  } catch (e) {
+    serialized = cache.get(key);
+  } catch (cacheGetErr) {
+    console.warn('CacheService.get warning:', cacheGetErr);
+  }
+  if (!serialized) {
+    serialized = PropertiesService.getScriptProperties().getProperty(key);
+  }
+  if (!serialized) throw new Error('Sesión no válida o caducada');
+
+  let session;
+  try {
+    session = JSON.parse(serialized);
+  } catch (parseErr) {
     throw new Error('Sesión no válida o caducada');
+  }
+  if (!session || !session.expiresAt || Date.now() > session.expiresAt) {
+    try { cache.remove(key); } catch (e) {}
+    try { PropertiesService.getScriptProperties().deleteProperty(key); } catch (e) {}
+    throw new Error('Sesión no válida o caducada');
+  }
+
+  // Refresco en CacheService aislado y acotado a 21600 s; nunca debe invalidar una sesión válida
+  try {
+    const remainingSec = Math.max(1, Math.floor((session.expiresAt - Date.now()) / 1000));
+    const cacheTtl = Math.min(CONFIG.CACHE_MAX_TTL_SECONDS || 21600, remainingSec);
+    cache.put(key, serialized, cacheTtl);
+  } catch (cachePutErr) {
+    console.warn('CacheService.put refresh warning:', cachePutErr);
+  }
+  return session;
+}
+
+function normalizeAuthStr(val) {
+  let s = String(val || '').trim().toLowerCase();
+  try { s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); } catch (e) {}
+  return s;
+}
+
+function isAdminSession(session) {
+  if (!session) return false;
+  const rol = String(session.rol || '').trim().toUpperCase();
+  const email = String(session.email || '').trim().toUpperCase();
+  return (
+    rol === 'ADMIN' ||
+    rol === 'ADMINISTRADOR' ||
+    rol.indexOf('ADMIN') !== -1 ||
+    rol.indexOf('COORDINAD') !== -1 ||
+    rol.indexOf('SUPER') !== -1 ||
+    rol.indexOf('DIRECC') !== -1 ||
+    rol.indexOf('GESTION') !== -1 ||
+    rol.indexOf('JEFE') !== -1 ||
+    email.indexOf('ALICIA') !== -1 ||
+    email.indexOf('MURUZABAL') !== -1
+  );
+}
+
+function requireAdmin(session) {
+  if (!isAdminSession(session)) {
+    throw new Error('Acceso denegado: requiere permisos de administrador');
   }
 }
 
+function getUserAllowedStoresMap(ss, emailOrSession) {
+  const names = {};
+  const rmsSet = {};
+  const isObj = emailOrSession && typeof emailOrSession === 'object';
+  const rawEmail = isObj ? emailOrSession.email : emailOrSession;
+  const rawRol = isObj ? emailOrSession.rol : '';
+  const cleanEmail = normalizeAuthStr(rawEmail);
+  if (!cleanEmail) return { names: names, rms: rmsSet };
+
+  const rolUpper = String(rawRol || '').trim().toUpperCase();
+  const isAM = !isAdminSession({ email: rawEmail, rol: rolUpper }) && (rolUpper === 'AM' || rolUpper.indexOf('MANAGER') !== -1);
+
+  const storesSheet = getSheetDefensive(ss, 'Tiendas');
+  if (!storesSheet) return { names: names, rms: rmsSet };
+
+  const sData = getFastValues(storesSheet);
+  if (sData.length <= 1) return { names: names, rms: rmsSet };
+  sData.shift();
+
+  sData.forEach(r => {
+    const storeRms = normalizeAuthStr(r[0]);
+    const storeName = normalizeAuthStr(r[2]);
+    const storeUser = normalizeAuthStr(r[3] || r[4]);
+    const storeAM = normalizeAuthStr(r[12]);
+
+    const matches = isAM
+      ? (storeAM === cleanEmail || (storeAM && (storeAM.indexOf(cleanEmail) !== -1 || cleanEmail.indexOf(storeAM) !== -1)))
+      : (storeUser === cleanEmail || (storeUser && (storeUser.indexOf(cleanEmail) !== -1 || cleanEmail.indexOf(storeUser) !== -1)));
+
+    if (matches) {
+      if (storeName) names[storeName] = true;
+      if (storeRms) rmsSet[storeRms] = true;
+    }
+  });
+
+  return { names: names, rms: rmsSet };
+}
+
+function isStoreAllowedForUser(allowedMap, tienda, rms) {
+  if (!allowedMap) return false;
+  const tNorm = normalizeAuthStr(tienda);
+  const rNorm = normalizeAuthStr(rms);
+  return Boolean((tNorm && allowedMap.names[tNorm]) || (rNorm && allowedMap.rms[rNorm]));
+}
+
 function doGet(e) {
-  const callback = e.parameter.callback;
+  const callback = e && e.parameter ? e.parameter.callback : null;
   try {
     const ss = SpreadsheetApp.openById(CONFIG.SS_ID);
-    const action = e.parameter.action;
-    
-    // Lecturas públicas o tolerantes a sesión (usuarios, dispositivos, materiales, lanzamientos, imeis, estado stock, devoluciones, dashboard)
-    const isPublicAction = ['getUserList', 'getDevices', 'getMaterials', 'getLaunches', 'getFeishuImeis', 'getLdusStockStatus', 'getDiagnostics', 'getDevoluciones', 'getDashboardData'].includes(action);
-    let session = null;
-    if (e.parameter.sessionToken) {
-      try { session = requireSession(e.parameter.sessionToken); } catch(sErr) { console.warn('Token sesión no verificado en doGet:', sErr); }
-    }
-    if (!isPublicAction && !session) {
-      session = requireSession(e.parameter.sessionToken);
-    }
+    const action = e && e.parameter ? e.parameter.action : '';
+
+    // Única lectura pública permitida sin sesión: lista mínima de usuarios para pantalla de login
+    const isPublicAction = (action === 'getUserList');
+    const session = isPublicAction ? null : requireSession(e.parameter.sessionToken);
+
     let result;
     switch (action) {
       case 'getUserList':
         result = getUserList(ss);
-        console.log("getUserList result:", result);
         break;
       case 'getDashboardData':
-        result = getDashboardData(ss, session ? session.rol : (e.parameter.rol || 'ADMIN'));
+        result = getDashboardData(ss, session);
         break;
       case 'getLaunches':
         result = getDataFromSheet(ss, 'Lanzamientos');
@@ -100,9 +193,10 @@ function doGet(e) {
         result = getDataFromSheet(ss, 'Materiales');
         break;
       case 'getLaunchStatuses':
-        result = getLaunchStatuses(ss, e.parameter.usuario, e.parameter.lanzamiento);
+        result = getLaunchStatuses(ss, e.parameter.usuario, e.parameter.lanzamiento, session);
         break;
       case 'getDiagnostics':
+        requireAdmin(session);
         result = getDiagnostics(ss);
         break;
       case 'getDevices':
@@ -112,7 +206,7 @@ function doGet(e) {
         result = getMessagingUsers(ss);
         break;
       case 'getMessages':
-        result = getUserMessages(ss, e.parameter.email);
+        result = getUserMessages(ss, e.parameter.email, session);
         break;
       case 'getFeishuImeis':
         result = handleGetFeishuImeis(ss);
@@ -128,7 +222,14 @@ function doGet(e) {
     }
     return jsonResponse(result, callback);
   } catch (err) {
-    return jsonResponse({ success: false, message: 'Error en doGet: ' + err.toString() }, callback);
+    const msg = err && err.message ? err.message : String(err);
+    const isAuthErr = msg.indexOf('Sesión no válida o caducada') !== -1;
+    const payload = {
+      success: false,
+      message: isAuthErr ? 'Sesión no válida o caducada' : ('Error en doGet: ' + err.toString())
+    };
+    if (isAuthErr) payload.code = 'SESSION_EXPIRED';
+    return jsonResponse(payload, callback);
   }
 }
 
@@ -137,7 +238,7 @@ function doPost(e) {
     if (!e || !e.postData || !e.postData.contents) {
       return jsonResponse({ success: false, message: 'Cuerpo de petición vacío' });
     }
-    
+
     let data;
     try {
       data = JSON.parse(e.postData.contents);
@@ -146,23 +247,33 @@ function doPost(e) {
     }
 
     const ss = SpreadsheetApp.openById(CONFIG.SS_ID);
-    const isOptionalSession = ['login', 'getFeishuImeis', 'getLdusStockStatus', 'getDevoluciones'].includes(data.action);
+    const isOptionalSession = (data.action === 'login');
     const session = isOptionalSession ? null : requireSession(data.sessionToken);
+
     // Una incidencia nueva siempre entra como Abierta. La transición a
     // Gestionado se controla exclusivamente en resolveIncident y requiere
     // un administrador.
     if (session && data.action === 'submitReport') data.estado = 'Abierta';
-    
+
     switch (data.action) {
-      case 'getMaterials':
-        return jsonResponse(getDataFromSheet(ss, 'Materiales'));
       case 'login': {
         const loginResult = handleLogin(ss, data.email, data.password);
         if (loginResult.success) loginResult.sessionToken = createSession(loginResult.user);
         return jsonResponse(loginResult);
       }
+      case 'getDashboardData':
+        return jsonResponse(getDashboardData(ss, session));
+      case 'getLaunches':
+        return jsonResponse(getDataFromSheet(ss, 'Lanzamientos'));
+      case 'getMaterials':
+        return jsonResponse(getDataFromSheet(ss, 'Materiales'));
+      case 'getDevices':
+        return jsonResponse(getDataFromSheet(ss, 'Dispositivos'));
+      case 'getDiagnostics':
+        requireAdmin(session);
+        return jsonResponse(getDiagnostics(ss));
       case 'submitReport':
-        return jsonResponse(handleSubmitReport(ss, data));
+        return jsonResponse(handleSubmitReport(ss, data, session));
       case 'submitLaunchChecklist':
         return jsonResponse(handleSubmitLaunchChecklist(ss, data));
       case 'submitCustomLaunchForm':
@@ -172,54 +283,70 @@ function doPost(e) {
       case 'resolveIncident':
         return jsonResponse(resolveIncident(ss, data, session));
       case 'getLaunchStatuses':
-        return jsonResponse(getLaunchStatuses(ss, data.usuario, data.lanzamiento));
+        return jsonResponse(getLaunchStatuses(ss, data.usuario, data.lanzamiento, session));
       case 'deleteLaunchValidation':
+        requireAdmin(session);
         return jsonResponse(deleteLaunchValidation(ss, data.id));
       case 'updateLaunchValidation':
+        requireAdmin(session);
         return jsonResponse(updateLaunchValidation(ss, data));
       case 'deleteReport':
-        return jsonResponse(deleteReport(ss, data.id));
+        return jsonResponse(deleteReport(ss, data.id, session));
       case 'getMessagingUsers':
         return jsonResponse(getMessagingUsers(ss));
       case 'sendMessage':
-        return jsonResponse(sendInstantMessage(ss, data));
+        return jsonResponse(sendInstantMessage(ss, data, session));
       case 'getMessages':
-        return jsonResponse(getUserMessages(ss, data.email));
+        return jsonResponse(getUserMessages(ss, data.email, session));
       case 'markMessageRead':
-        return jsonResponse(markInstantMessageRead(ss, data.messageId));
+        return jsonResponse(markInstantMessageRead(ss, data.messageId, session));
       case 'markAllMessagesRead':
-        return jsonResponse(markAllMessagesRead(ss, data.email, data.msgIds));
+        return jsonResponse(markAllMessagesRead(ss, data.email, data.msgIds, session));
       case 'updateFeishuImei':
-        return jsonResponse(handleUpdateFeishuImei(ss, data));
+        return jsonResponse(handleUpdateFeishuImei(ss, data, session));
       case 'bulkUpdateFeishuImeis':
-        return jsonResponse(handleBulkUpdateFeishuImeis(ss, data));
+        return jsonResponse(handleBulkUpdateFeishuImeis(ss, data, session));
       case 'getFeishuImeis':
         return jsonResponse(handleGetFeishuImeis(ss));
       case 'initLdusStockSheet':
+        requireAdmin(session);
         return jsonResponse(handleInitLdusStockSheet(ss, data));
       case 'getLdusStockStatus':
         return jsonResponse(handleGetLdusStockStatus(ss));
       case 'reportTerminalChange':
-        return jsonResponse(handleReportTerminalChange(ss, data));
+        return jsonResponse(handleReportTerminalChange(ss, data, session));
+      case 'addLdusStockDevice':
+        return jsonResponse(handleAddLdusStockDevice(ss, data, session));
       case 'recordDevolucion':
-        return jsonResponse(handleRecordDevolucion(ss, data));
+        return jsonResponse(handleRecordDevolucion(ss, data, session));
       case 'getDevoluciones':
         return jsonResponse(handleGetDevoluciones(ss));
       case 'syncMissingMMStores':
+        requireAdmin(session);
         return jsonResponse(syncMissingMMStoresToSheet(ss));
       default:
         return jsonResponse({ success: false, message: 'Acción POST no válida: ' + data.action });
     }
   } catch (err) {
-    return jsonResponse({ success: false, message: 'Error en doPost: ' + err.toString() });
+    const msg = err && err.message ? err.message : String(err);
+    const isAuthErr = msg.indexOf('Sesión no válida o caducada') !== -1;
+    const payload = {
+      success: false,
+      message: isAuthErr ? 'Sesión no válida o caducada' : ('Error en doPost: ' + err.toString())
+    };
+    if (isAuthErr) payload.code = 'SESSION_EXPIRED';
+    return jsonResponse(payload);
   }
 }
 
 function jsonResponse(data, callback) {
   const output = JSON.stringify(data);
   if (callback) {
-    return ContentService.createTextOutput(callback + "(" + output + ")")
-      .setMimeType(ContentService.MimeType.JAVASCRIPT);
+    const cbStr = String(callback).trim();
+    if (/^[a-zA-Z_$][0-9a-zA-Z_$.]{0,63}$/.test(cbStr)) {
+      return ContentService.createTextOutput(cbStr + "(" + output + ")")
+        .setMimeType(ContentService.MimeType.JAVASCRIPT);
+    }
   }
   return ContentService.createTextOutput(output)
     .setMimeType(ContentService.MimeType.JSON);
@@ -349,7 +476,11 @@ function handleLogin(ss, email, password) {
   return { success: false, message: 'Usuario o contraseña incorrectos' };
 }
 
-function getDashboardData(ss, rol) {
+function getDashboardData(ss, sessionOrRol) {
+  const sessionObj = (sessionOrRol && typeof sessionOrRol === 'object') ? sessionOrRol : { rol: String(sessionOrRol || ''), email: '' };
+  const isAdmin = isAdminSession(sessionObj);
+  const allowedStores = !isAdmin ? getUserAllowedStoresMap(ss, sessionObj) : null;
+  const sessionEmail = normalizeAuthStr(sessionObj.email);
   const mobSheet = getSheetDefensive(ss, 'Reporte mobiliario');
   const devSheet = getSheetDefensive(ss, 'Reporte dispositivo');
   
@@ -615,6 +746,34 @@ function getDashboardData(ss, rol) {
     launchStats.conIncidente = incidentStats.total;
   }
 
+  // Si no es administrador, filtrar reportes e incidentes al ámbito estricto del usuario autenticado
+  if (!isAdmin) {
+    allReports = allReports.filter(rep => {
+      const repUser = normalizeAuthStr(rep.usuario);
+      return (sessionEmail && repUser === sessionEmail) || isStoreAllowedForUser(allowedStores, rep.tienda, rep.rms);
+    });
+    mappedIncidents = mappedIncidents.filter(rep => {
+      const repUser = normalizeAuthStr(rep.usuario);
+      return (sessionEmail && repUser === sessionEmail) || isStoreAllowedForUser(allowedStores, rep.tienda, rep.rms);
+    });
+
+    openTotal = 0;
+    pendingTotal = 0;
+    allReports.forEach(rep => {
+      const est = String(rep.estado || '').trim().toLowerCase();
+      if (est === 'abierta') openTotal++;
+      if (est === 'gestionado') pendingTotal++;
+    });
+
+    incidentStats = { total: mappedIncidents.length, abiertos: 0, pendientes: 0 };
+    mappedIncidents.forEach(rep => {
+      const est = String(rep.estado || '').toLowerCase();
+      if (est.indexOf('abiert') !== -1 || est.indexOf('open') !== -1) incidentStats.abiertos++;
+      if (est.indexOf('pendient') !== -1) incidentStats.pendientes++;
+    });
+    launchStats.conIncidente = incidentStats.total;
+  }
+
   // Combinar reportes e incidentes de lanzamiento
   let combined = [...allReports, ...mappedIncidents];
   combined.sort((a, b) => {
@@ -632,13 +791,23 @@ function getDashboardData(ss, rol) {
   };
 }
 
-function getLaunchStatuses(ss, usuario, lanzamiento) {
+function getLaunchStatuses(ss, usuario, lanzamiento, session) {
   const statuses = {};
-  
+  const isAdmin = session ? isAdminSession(session) : true;
+  const effectiveUser = (!isAdmin && session && session.email) ? session.email : String(usuario || '').trim();
+  const cleanUser = normalizeAuthStr(effectiveUser);
+  const cleanLaunch = normalizeAuthStr(lanzamiento);
+  const allowedStores = cleanUser ? getUserAllowedStoresMap(ss, session && !isAdmin ? session : cleanUser) : null;
+
+  const isStoreAllowed = (storeName) => {
+    if (!cleanUser) return true;
+    return isStoreAllowedForUser(allowedStores, storeName, '');
+  };
+
   // Archivos externos de Google Forms
   const idECI = '1jlKgfjJlA44bbPL-SJGqXrhBk0jiRZiJm277EIIEUXM';
   const idMAC = '1kbu29XSbzEzKS7TmC4gUwzP-8gpR98rhL2-YzKB-LGs';
-  
+
   try {
     // 1. Leer Archivo ECI
     try {
@@ -648,7 +817,7 @@ function getLaunchStatuses(ss, usuario, lanzamiento) {
         const dataECI = sheetECI.getRange(2, 2, sheetECI.getLastRow() - 1, 1).getValues(); // Columna B (Tienda)
         dataECI.forEach(row => {
           const storeName = String(row[0] || '').trim();
-          if (storeName) {
+          if (storeName && isStoreAllowed(storeName)) {
             statuses[storeName] = { estado: 'Realizado' };
           }
         });
@@ -656,7 +825,7 @@ function getLaunchStatuses(ss, usuario, lanzamiento) {
     } catch (e) {
       console.error("Error leyendo archivo ECI: " + e);
     }
-    
+
     // 2. Leer Archivo MAC (MM, Alcampo, Carrefour)
     try {
       const ssMAC = SpreadsheetApp.openById(idMAC);
@@ -665,7 +834,7 @@ function getLaunchStatuses(ss, usuario, lanzamiento) {
         const dataMAC = sheetMAC.getRange(2, 2, sheetMAC.getLastRow() - 1, 1).getValues(); // Columna B (Tienda)
         dataMAC.forEach(row => {
           const storeName = String(row[0] || '').trim();
-          if (storeName) {
+          if (storeName && isStoreAllowed(storeName)) {
             statuses[storeName] = { estado: 'Realizado' };
           }
         });
@@ -676,37 +845,66 @@ function getLaunchStatuses(ss, usuario, lanzamiento) {
   } catch (globalError) {
       console.error("Error global en getLaunchStatuses externos: " + globalError);
   }
-  
+
+  // Cruzar con 'Validaciones de Lanzamiento' filtrando por usuario y lanzamiento
+  const valSheet = getSheetDefensive(ss, 'Validaciones de Lanzamiento');
+  if (valSheet) {
+    const valData = getFastValues(valSheet);
+    if (valData.length > 1) {
+      valData.shift();
+      valData.forEach(r => {
+        const rowUser = normalizeAuthStr(r[2]);
+        const rowStore = String(r[4] || '').trim();
+        const rowLaunch = normalizeAuthStr(r[12]);
+        if (cleanUser && rowUser !== cleanUser && !isStoreAllowed(rowStore)) return;
+        if (cleanLaunch && rowLaunch && rowLaunch !== cleanLaunch) return;
+        if (rowStore) {
+          statuses[rowStore] = {
+            estado: String(r[6] || '').trim().toLowerCase() === 'error' ? 'Incidente' : 'Realizado',
+            tienda: rowStore,
+            cuenta: r[3] || '',
+            lanzamiento: r[12] || '',
+            valId: r[0] || ''
+          };
+        }
+      });
+    }
+  }
+
   // Sobrescribir/Priorizar incidentes si hay fila abierta en incidencias
   const incSheet = getSheetDefensive(ss, 'Incidencias Lanzamientos');
   if (incSheet) {
     const data = getFastValues(incSheet);
-    data.shift();
-    data.forEach(r => {
-      if (usuario && String(r[2] || '').trim().toLowerCase() !== String(usuario).trim().toLowerCase()) return;
-      if (lanzamiento && String(r[12] || '').trim().toLowerCase() !== String(lanzamiento).trim().toLowerCase()) return;
-      
-      const statusInc = String(r[8] || '').trim().toLowerCase();
-      // El flujo de incidencias de lanzamientos se mantiene independiente.
-      if (statusInc.includes('abiert') || statusInc.includes('pendient')) {
-         // Si no existía en Validaciones lo creamos temporalmente para la vista
-         if (!statuses[r[4]]) {
-           statuses[r[4]] = {
-              tienda: r[4],
+    if (data.length > 1) {
+      data.shift();
+      data.forEach(r => {
+        const rowUser = normalizeAuthStr(r[2]);
+        const rowStore = String(r[4] || '').trim();
+        const rowLaunch = normalizeAuthStr(r[12]);
+        if (cleanUser && rowUser !== cleanUser && !isStoreAllowed(rowStore)) return;
+        if (cleanLaunch && rowLaunch !== cleanLaunch) return;
+
+        const statusInc = String(r[8] || '').trim().toLowerCase();
+        // El flujo de incidencias de lanzamientos se mantiene independiente.
+        if (statusInc.includes('abiert') || statusInc.includes('pendient')) {
+          if (!statuses[rowStore]) {
+            statuses[rowStore] = {
+              tienda: rowStore,
               cuenta: r[3],
               lanzamiento: r[12]
-           };
-         }
-         statuses[r[4]].estado = 'Incidente'; 
-         statuses[r[4]].incId = r[0]; // Guardamos enlace a la incidencia por si hace falta
-      }
-    });
+            };
+          }
+          statuses[rowStore].estado = 'Incidente';
+          statuses[rowStore].incId = r[0];
+        }
+      });
+    }
   }
-  
-  return statuses;
+
+  return { success: true, statuses: statuses };
 }
 
-function handleSubmitReport(ss, data) {
+function handleSubmitReport(ss, data, session) {
   const lock = LockService.getScriptLock();
   try {
     lock.waitLock(CONFIG.LOCK_TIMEOUT);
@@ -747,8 +945,13 @@ function handleSubmitReport(ss, data) {
       }
     }
   
-    // Si encontramos un owner en Tiendas o vino desde frontend, lo usamos. Si no, usamos el usuario actual.
-    const finalUser = owner || data.usuario || '';
+    // Si encontramos un owner en Tiendas o vino desde frontend, lo usamos. Si no es admin, priorizamos sesión.
+    const isAdmin = !session || isAdminSession(session);
+    const allowedStores = !isAdmin ? getUserAllowedStoresMap(ss, session) : null;
+    if (!isAdmin && !isStoreAllowedForUser(allowedStores, data.tienda, rms)) {
+      return { success: false, message: 'No tienes permisos para reportar sobre esta tienda' };
+    }
+    const finalUser = isAdmin ? (owner || data.usuario || (session ? session.email : '')) : (owner || session.email || '');
     let now = new Date();
     if (data.updateId && data.originalFecha) {
       const parsedOrig = new Date(String(data.originalFecha).replace(/-/g, '/'));
@@ -763,10 +966,33 @@ function handleSubmitReport(ss, data) {
     const isLona = String(data.categoria).toLowerCase() === 'lona' || String(data.categoria).toLowerCase() === 'lonas';
     const updateId = data.updateId || '';
     
-    // LOGICA DE EDICIÓN: Si estamos editando, borramos el rastro previo para machacar los datos limpiamente
+    // LOGICA DE EDICIÓN: Si estamos editando, verificar propiedad antes de borrar el rastro previo
     if (updateId) {
       Logger.log("🛠️ [EDIT MODE] Intentando sobreescribir reporte ID: " + updateId);
       const sheetNames = ['Reporte mobiliario', 'Reporte dispositivo', 'Reporte Pantalla', 'Reportes Lonas'];
+      const searchId = String(updateId).trim().toUpperCase();
+      if (!isAdmin && searchId !== '') {
+        const sessEmail = normalizeAuthStr(session.email);
+        for (let sIdx = 0; sIdx < sheetNames.length; sIdx++) {
+          const sn = sheetNames[sIdx];
+          const sh = getSheetDefensive(ss, sn);
+          if (!sh) continue;
+          const vals = getFastValues(sh);
+          const isDevSheet = (sn === 'Reporte dispositivo');
+          const colUser = isDevSheet ? 3 : 2;
+          const colTienda = isDevSheet ? 5 : 4;
+          for (let i = 1; i < vals.length; i++) {
+            const rowId = String(vals[i][0] || '').trim().toUpperCase();
+            if (rowId === searchId) {
+              const rowUser = normalizeAuthStr(vals[i][colUser]);
+              const rowTienda = vals[i][colTienda];
+              if (rowUser !== sessEmail && !isStoreAllowedForUser(allowedStores, rowTienda, '')) {
+                return { success: false, message: 'No tienes permisos para sobrescribir este reporte' };
+              }
+            }
+          }
+        }
+      }
       sheetNames.forEach(sn => {
         const sh = getSheetDefensive(ss, sn);
         if (sh) {
@@ -775,7 +1001,6 @@ function handleSubmitReport(ss, data) {
           // Recorrer del revés para borrar filas de forma segura sin mover índices de las que quedan arriba
           for (let i = vals.length - 1; i >= 1; i--) {
             const rowId = String(vals[i][0] || '').trim().toUpperCase();
-            const searchId = String(updateId).trim().toUpperCase();
             if (rowId === searchId && searchId !== "") {
               sh.deleteRow(i + 1);
               countDeleted++;
@@ -1191,12 +1416,14 @@ function getDiagnostics(ss) {
   const info = {};
   sheets.forEach(s => {
     const name = s.getName();
+    const normName = normalizeAuthStr(name);
     const data = getFastValues(s);
+    const isSensitive = normName === 'usuarios' || normName === 'mensajes';
     info[name] = {
       totalRows: data.length,
       columnsCount: data[0] ? data[0].length : 0,
       headers: data[0] || [],
-      firstRow: data[1] || []
+      firstRow: isSensitive ? '[REDACTED]' : (data[1] || [])
     };
   });
   return { success: true, sheets: info };
@@ -1551,24 +1778,44 @@ function updateLaunchValidation(ss, data) {
 /**
  * Borra permanentemente un reporte de la hoja correspondiente por su ID
  */
-function deleteReport(ss, id) {
+function deleteReport(ss, id, session) {
   if (!id) return { success: false, error: 'ID requerido' };
   const lock = LockService.getScriptLock();
   try {
     lock.waitLock(CONFIG.LOCK_TIMEOUT);
-    const sheetsToCheck = ['Reporte mobiliario', 'Reporte dispositivo', 'Reporte Pantalla', 'Reportes Lonas', 'Incidencias Lanzamientos'];
+    const isAdmin = !session || isAdminSession(session);
+    const allowedStores = !isAdmin ? getUserAllowedStoresMap(ss, session) : null;
+    const sessEmail = session ? normalizeAuthStr(session.email) : '';
+    const sheetsConfig = [
+      { name: 'Reporte mobiliario', colUser: 2, colTienda: 4, colEstado: 14 },
+      { name: 'Reporte dispositivo', colUser: 3, colTienda: 5, colEstado: 16 },
+      { name: 'Reporte Pantalla', colUser: 2, colTienda: 4, colEstado: 8 },
+      { name: 'Reportes Lonas', colUser: 2, colTienda: 4, colEstado: 14 },
+      { name: 'Incidencias Lanzamientos', colUser: 2, colTienda: 4, colEstado: 8 }
+    ];
     let deletedAny = false;
-    sheetsToCheck.forEach(sn => {
-      const sheet = getSheetDefensive(ss, sn);
-      if (!sheet) return;
+    for (let sIdx = 0; sIdx < sheetsConfig.length; sIdx++) {
+      const cfg = sheetsConfig[sIdx];
+      const sheet = getSheetDefensive(ss, cfg.name);
+      if (!sheet) continue;
       const vals = getFastValues(sheet);
       for (let i = vals.length - 1; i >= 1; i--) {
         if (String(vals[i][0]).trim() === String(id).trim()) {
+          if (!isAdmin) {
+            const rowUser = normalizeAuthStr(vals[i][cfg.colUser]);
+            const rowTienda = vals[i][cfg.colTienda];
+            const rowEstado = String(vals[i][cfg.colEstado] || '').trim().toLowerCase();
+            const isOwner = (sessEmail && rowUser === sessEmail) || isStoreAllowedForUser(allowedStores, rowTienda, '');
+            const isOpen = (rowEstado === '' || rowEstado === 'abierta' || rowEstado === 'abierto');
+            if (!isOwner || !isOpen) {
+              return { success: false, error: 'Sin permisos para eliminar este reporte' };
+            }
+          }
           sheet.deleteRow(i + 1);
           deletedAny = true;
         }
       }
-    });
+    }
     return deletedAny ? { success: true } : { success: false, error: 'No encontrado' };
   } catch (e) { return { success: false, error: e.toString() }; } finally { lock.releaseLock(); }
 }
@@ -1626,7 +1873,7 @@ function getMessagingUsers(ss) {
   return { success: true, users: users };
 }
 
-function sendInstantMessage(ss, data) {
+function sendInstantMessage(ss, data, session) {
   const lock = LockService.getScriptLock();
   try {
     lock.waitLock(15000);
@@ -1634,7 +1881,10 @@ function sendInstantMessage(ss, data) {
     
     const id = 'MSG_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
     const fecha = new Date().toISOString();
-    const remitente = String(data.remitente || '').trim();
+    const rawSender = String(data.remitente || '').trim();
+    const remitente = (rawSender === 'Sistema')
+      ? 'Sistema'
+      : ((session && session.email) ? session.email : rawSender);
     const destinatario = String(data.destinatario || '').trim();
     const mensaje = String(data.mensaje || '').trim();
     const motivo = String(data.motivo || '').trim();
@@ -1654,7 +1904,7 @@ function sendInstantMessage(ss, data) {
   }
 }
 
-function markAllMessagesRead(ss, email, msgIdsStr) {
+function markAllMessagesRead(ss, email, msgIdsStr, session) {
   const lock = LockService.getScriptLock();
   try {
     lock.waitLock(15000);
@@ -1671,7 +1921,9 @@ function markAllMessagesRead(ss, email, msgIdsStr) {
       return s.replace(/[^a-z0-9]/g, '');
     };
     
-    const targetEmail = normalizeStr(email);
+    const isAdmin = !session || isAdminSession(session);
+    const effectiveEmail = (!isAdmin && session && session.email) ? session.email : email;
+    const targetEmail = normalizeStr(effectiveEmail);
     let targetIds = [];
     if (msgIdsStr) {
       try {
@@ -1684,13 +1936,16 @@ function markAllMessagesRead(ss, email, msgIdsStr) {
       const msgId = String(data[i][0] || '').trim();
       const dest = normalizeStr(data[i][3]);
       let estadoNorm = normalizeStr(data[i][5]);
+
+      const belongsToCaller = targetEmail && dest && (dest.includes(targetEmail) || targetEmail.includes(dest));
+      if (!isAdmin && !belongsToCaller) continue;
       
       // Si nos pasaron IDs exactos, los usamos. Si no, usamos el fallback del email
       let shouldMark = false;
       if (targetIds.length > 0) {
         shouldMark = targetIds.includes(msgId);
       } else {
-        shouldMark = targetEmail && dest && (dest.includes(targetEmail) || targetEmail.includes(dest)) && estadoNorm !== 'leido';
+        shouldMark = belongsToCaller && estadoNorm !== 'leido';
       }
       
       if (shouldMark && estadoNorm !== 'leido') {
@@ -1707,10 +1962,13 @@ function markAllMessagesRead(ss, email, msgIdsStr) {
   }
 }
 
-function getUserMessages(ss, email) {
+function getUserMessages(ss, email, session) {
   const sheet = getOrCreateMessagesSheet(ss);
   const data = getFastValues(sheet);
-  const cleanEmail = String(email || '').trim().toLowerCase();
+  const isAdmin = !session || isAdminSession(session);
+  const cleanEmail = (!isAdmin && session && session.email)
+    ? String(session.email).trim().toLowerCase()
+    : String(email || '').trim().toLowerCase();
   
   // Estadísticas de telemetría activas para el panel del frontend
   const debugStats = {
@@ -1723,7 +1981,6 @@ function getUserMessages(ss, email) {
     return { success: true, messages: [], debug: debugStats };
   }
   
-  const rawRows = [...data];
   data.shift(); // Quitar cabecera
   
   const userMsgs = data.filter(r => {
@@ -1744,9 +2001,6 @@ function getUserMessages(ss, email) {
   userMsgs.sort((a, b) => new Date(b.fecha) - new Date(a.fecha));
   
   debugStats.filtrados = userMsgs.length;
-  if (rawRows.length > 1) {
-    debugStats.primerRegistro = `De: "${rawRows[1][2]}" | Para: "${rawRows[1][3]}"`;
-  }
   
   return { 
     success: true, 
@@ -1755,15 +2009,23 @@ function getUserMessages(ss, email) {
   };
 }
 
-function markInstantMessageRead(ss, messageId) {
+function markInstantMessageRead(ss, messageId, session) {
   const lock = LockService.getScriptLock();
   try {
     lock.waitLock(15000);
     const sheet = getOrCreateMessagesSheet(ss);
     const data = getFastValues(sheet);
+    const isAdmin = !session || isAdminSession(session);
+    const sessEmail = session ? normalizeAuthStr(session.email) : '';
     
     for (let i = 1; i < data.length; i++) {
       if (data[i][0] === messageId) {
+        if (!isAdmin) {
+          const destNorm = normalizeAuthStr(data[i][3]);
+          if (destNorm !== sessEmail && destNorm.indexOf(sessEmail) === -1 && sessEmail.indexOf(destNorm) === -1) {
+            return { success: false, error: 'Sin permisos para marcar este mensaje' };
+          }
+        }
         sheet.getRange(i + 1, 6).setValue('Leido');
         return { success: true };
       }
@@ -1831,69 +2093,112 @@ function formatFechaCheck(d) {
   return dd + '/' + mm + '/' + yyyy;
 }
 
-function handleRecordDevolucion(ss, data) {
-  const lock = LockService.getScriptLock();
-  try {
-    lock.waitLock(15000);
-    const sheet = ensureDevolucionesSheet(ss);
-    const fechaCheckStr = formatFechaCheck(data.fechaCheck || data.fecha);
+function _findVerifiedStockRow(fastValues, expectedRow, targetStore, targetMesa, targetMod, targetImei) {
+  const sTarget = normalizeAuthStr(targetStore);
+  const mTarget = normalizeAuthStr(targetMesa);
+  const modTarget = normalizeAuthStr(targetMod);
+  const imeiTarget = String(targetImei || '').trim().toLowerCase();
 
-    const row = [
-      data.retailer || data.cuenta || '',
-      data.storeCode || data.rms || '',
-      data.tienda || '',
-      data.dispositivo || data.dispositivoRetirado || data.modeloAnterior || data.modelo || '',
-      fechaCheckStr,
-      data.imei !== undefined ? String(data.imei) : (data.imeiRetirado !== undefined ? String(data.imeiRetirado) : (data.imeiAnterior ? String(data.imeiAnterior) : '')),
-      data.estado || data.motivo || 'Cambio de terminal',
-      data.mueble || data.mesa || 'Mesa 1',
-      data.devolucionesFF || data.usuario || 'Field Force',
-      data.tipoProducto || data.tioDeProducto || (data.isDummy ? 'Dummy' : 'LDU')
-    ];
+  const rowMatches = (r, checkMesa) => {
+    if (!r) return false;
+    const rRms = normalizeAuthStr(r[1]);
+    const rTienda = normalizeAuthStr(r[2]);
+    const rMesa = normalizeAuthStr(r[4]);
+    const rMod = normalizeAuthStr(r[5]);
+    const rImei = String(r[6] || '').trim().toLowerCase();
 
-    sheet.appendRow(row);
+    const storeOk = !sTarget || rRms === sTarget || rTienda === sTarget;
+    const mesaOk = !checkMesa || !mTarget || rMesa === mTarget;
+    const modOrImeiOk = (modTarget && rMod === modTarget) || (imeiTarget && rImei === imeiTarget) || (!modTarget && !imeiTarget);
+    return storeOk && mesaOk && modOrImeiOk;
+  };
 
-    // Si el producto devuelto estaba en 'LDUS DUMMY STOCK', su fila debe desaparecer
-    let deletedFromStock = false;
+  if (expectedRow >= 2 && expectedRow <= fastValues.length) {
+    if (rowMatches(fastValues[expectedRow - 1], false)) {
+      return expectedRow;
+    }
+  }
+
+  // Fallback por contenido completo si las filas se desplazaron o excelRow está obsoleto
+  for (let i = 1; i < fastValues.length; i++) {
+    if (rowMatches(fastValues[i], true)) {
+      return i + 1;
+    }
+  }
+  if (mTarget) {
+    for (let i = 1; i < fastValues.length; i++) {
+      if (rowMatches(fastValues[i], false)) {
+        return i + 1;
+      }
+    }
+  }
+  return 0;
+}
+
+// Inserción interna en 'DEVOLUCIONES' SIN adquirir/liberar ScriptLock (para ser invocada bajo un lock externo o propio).
+function _recordDevolucionInternal(ss, data, options) {
+  const opts = options || {};
+  const deleteFromStock = Boolean(opts.deleteFromStock);
+  const sheet = ensureDevolucionesSheet(ss);
+  const fechaCheckStr = formatFechaCheck(data.fechaCheck || data.fecha);
+
+  const row = [
+    data.retailer || data.cuenta || '',
+    data.storeCode || data.rms || '',
+    data.tienda || '',
+    data.dispositivo || data.dispositivoRetirado || data.modeloAnterior || data.modelo || '',
+    fechaCheckStr,
+    data.imei !== undefined ? String(data.imei) : (data.imeiRetirado !== undefined ? String(data.imeiRetirado) : (data.imeiAnterior ? String(data.imeiAnterior) : '')),
+    data.estado || data.motivo || 'Cambio de terminal',
+    data.mueble || data.mesa || 'Mesa 1',
+    data.devolucionesFF || data.usuario || 'Field Force',
+    data.tipoProducto || data.tioDeProducto || (data.isDummy ? 'Dummy' : 'LDU')
+  ];
+
+  sheet.appendRow(row);
+
+  let deletedFromStock = false;
+  if (deleteFromStock) {
     try {
       const sheetStock = getLdusStockSheet(ss);
       if (sheetStock && sheetStock.getLastRow() >= 2) {
-        let targetRow = Number(data.excelRow || data.row || 0);
-        if (!targetRow || targetRow < 2) {
-          const fastValues = getFastValues(sheetStock);
-          const targetStore = String(data.storeCode || data.rms || data.tienda || '').trim().toLowerCase();
-          const targetMesa = String(data.mueble || data.mesa || '').trim().toLowerCase();
-          const targetMod = String(data.dispositivo || data.dispositivoRetirado || data.modelo || '').trim().toLowerCase();
-          const targetImei = String(data.imei || data.imeiRetirado || '').trim().toLowerCase();
-          for (let i = 1; i < fastValues.length; i++) {
-            const rRms = String(fastValues[i][1] || '').trim().toLowerCase();
-            const rTienda = String(fastValues[i][2] || '').trim().toLowerCase();
-            const rMesa = String(fastValues[i][4] || '').trim().toLowerCase();
-            const rMod = String(fastValues[i][5] || '').trim().toLowerCase();
-            const rImei = String(fastValues[i][6] || '').trim().toLowerCase();
-            if ((rRms === targetStore || rTienda === targetStore) &&
-                (!targetMesa || rMesa === targetMesa) &&
-                (rMod === targetMod || (targetImei && rImei === targetImei))) {
-              targetRow = i + 1;
-              break;
-            }
-          }
-        }
+        const fastValues = getFastValues(sheetStock);
+        const expectedRow = Number(data.excelRow || data.row || 0);
+        const targetStore = data.storeCode || data.rms || data.tienda || '';
+        const targetMesa = data.mueble || data.mesa || '';
+        const targetMod = data.dispositivo || data.dispositivoRetirado || data.modelo || '';
+        const targetImei = data.imei || data.imeiRetirado || '';
+        const targetRow = _findVerifiedStockRow(fastValues, expectedRow, targetStore, targetMesa, targetMod, targetImei);
         if (targetRow && targetRow >= 2 && targetRow <= sheetStock.getLastRow()) {
           sheetStock.deleteRow(targetRow);
           deletedFromStock = true;
         }
       }
-    } catch(delErr) {
+    } catch (delErr) {
       console.warn('No se pudo borrar fila de stock:', delErr);
     }
+  }
 
-    return {
-      success: true,
-      message: 'Devolución registrada en DEVOLUCIONES' + (deletedFromStock ? ' y eliminada de LDUS DUMMY STOCK.' : '.'),
-      deletedFromStock: deletedFromStock,
-      row: row
-    };
+  return {
+    success: true,
+    message: 'Devolución registrada en DEVOLUCIONES' + (deletedFromStock ? ' y eliminada de LDUS DUMMY STOCK.' : '.'),
+    deletedFromStock: deletedFromStock,
+    row: row
+  };
+}
+
+function handleRecordDevolucion(ss, data, session) {
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(15000);
+    if (session && !isAdminSession(session)) {
+      const allowedStores = getUserAllowedStoresMap(ss, session);
+      if (!isStoreAllowedForUser(allowedStores, data.tienda, data.storeCode || data.rms)) {
+        return { success: false, message: 'No tienes permisos para registrar devoluciones en esta tienda' };
+      }
+      data = Object.assign({}, data, { devolucionesFF: session.email, usuario: session.email });
+    }
+    return _recordDevolucionInternal(ss, data, { deleteFromStock: true });
   } catch (err) {
     return { success: false, message: 'Error registrando devolución: ' + err.toString() };
   } finally {
@@ -1931,10 +2236,16 @@ function handleGetDevoluciones(ss) {
   }
 }
 
-function handleReportTerminalChange(ss, data) {
+function handleReportTerminalChange(ss, data, session) {
   const lock = LockService.getScriptLock();
   try {
     lock.waitLock(25000);
+    if (session && !isAdminSession(session)) {
+      const allowedStores = getUserAllowedStoresMap(ss, session);
+      if (!isStoreAllowedForUser(allowedStores, data.tienda, data.storeCode || data.rms)) {
+        return { success: false, message: 'No tienes permisos para modificar esta tienda' };
+      }
+    }
     const fechaCheckStr = formatFechaCheck(data.fechaCheck || data.fecha);
 
     // 1. REGISTRAR DEVOLUCIÓN EN LA PESTAÑA 'DEVOLUCIONES'
@@ -1999,9 +2310,17 @@ function handleReportTerminalChange(ss, data) {
     }
 
     let stockUpdated = false;
+    let stockInserted = false;
     const isDevolucionPura = data.isDevolucion === true || 
                              String(data.tipoAccion || data.motivo || '').toLowerCase().includes('devoluc') || 
                              !data.nuevoModelo;
+
+    const newImeiClean = data.isDummy ? '' : (data.nuevoImei !== undefined ? String(data.nuevoImei).trim() : '');
+    const newEstado = data.isDummy ? 'Maqueta dummy' : (newImeiClean ? 'Disponible en tienda' : 'Sin asignar');
+    const obsTexto = (data.observaciones ? data.observaciones + ' · ' : '') + 
+      `Sustitución ${fechaCheckStr}. Retirado a DEVOLUCIONES: ${data.dispositivoRetirado || ''} [${data.imeiRetirado || 'Sin IMEI'}]`;
+    const actionLabel = data.motivo || 'Cambio de modelo';
+    const actorUser = (session && session.email) || data.usuario || '';
 
     if (targetRow && targetRow >= 2 && targetRow <= sheetStock.getLastRow()) {
       if (isDevolucionPura) {
@@ -2009,27 +2328,46 @@ function handleReportTerminalChange(ss, data) {
         sheetStock.deleteRow(targetRow);
         stockUpdated = true;
       } else {
-        // Col F (6): Producto (listado) -> Nuevo modelo que sustituye al retirado
+        // Reemplazo completo de toda la fila con el terminal entrante
+        if (data.nuevaMesa || data.mueble || data.mesa) {
+          sheetStock.getRange(targetRow, 5).setValue(String(data.nuevaMesa || data.mueble || data.mesa));
+        }
         if (data.nuevoModelo) {
           sheetStock.getRange(targetRow, 6).setValue(String(data.nuevoModelo));
         }
-        // Col G (7): IMEI -> Nuevo IMEI
-        sheetStock.getRange(targetRow, 7).setValue(data.nuevoImei !== undefined ? String(data.nuevoImei) : '');
-        // Col H (8): Estado
-        sheetStock.getRange(targetRow, 8).setValue(data.isDummy ? 'Maqueta dummy' : 'Disponible en tienda');
-        // Col J (10): Observación
-        const obsTexto = (data.observaciones ? data.observaciones + ' · ' : '') + 
-          `Sustitución ${fechaCheckStr}. Retirado a DEVOLUCIONES: ${data.dispositivoRetirado || ''} [${data.imeiRetirado || 'Sin IMEI'}]`;
+        sheetStock.getRange(targetRow, 7).setValue(newImeiClean);
+        sheetStock.getRange(targetRow, 8).setValue(newEstado);
+        sheetStock.getRange(targetRow, 9).setValue(''); // Limpiar "Otros IMEI" del terminal anterior
         sheetStock.getRange(targetRow, 10).setValue(obsTexto);
 
-        // Si la hoja tiene columnas adicionales K, L, M
         if (sheetStock.getLastColumn() >= 13) {
-          sheetStock.getRange(targetRow, 11).setValue('Cambio de modelo');
-          sheetStock.getRange(targetRow, 12).setValue(data.usuario || '');
+          sheetStock.getRange(targetRow, 11).setValue(actionLabel);
+          sheetStock.getRange(targetRow, 12).setValue(actorUser);
           sheetStock.getRange(targetRow, 13).setValue(new Date());
         }
         stockUpdated = true;
       }
+    } else if (!isDevolucionPura && data.nuevoModelo) {
+      // Si no existía fila previa en LDUS DUMMY STOCK, insertar automáticamente la fila del nuevo terminal
+      const storeMeta = _resolveStoreMetaFromMaster(ss, data.tienda, data.storeCode || data.rms);
+      sheetStock.appendRow([
+        data.retailer || data.cuenta || storeMeta.cuenta || '',
+        data.storeCode || data.rms || storeMeta.rms || '',
+        data.tienda || storeMeta.nombre || '',
+        data.numMesas || storeMeta.numMesas || 1,
+        data.nuevaMesa || data.mueble || data.mesa || 'Mesa 1',
+        String(data.nuevoModelo),
+        newImeiClean,
+        newEstado,
+        '',
+        obsTexto,
+        actionLabel,
+        actorUser,
+        new Date()
+      ]);
+      targetRow = sheetStock.getLastRow();
+      stockUpdated = true;
+      stockInserted = true;
     }
 
     // 3. AUDITORÍA EN 'Registro_Feishu_IMEIs'
@@ -2051,21 +2389,24 @@ function handleReportTerminalChange(ss, data) {
       data.posicion || 1,
       data.nuevoModelo || '',
       data.codigo || '',
-      data.nuevoImei || '',
+      newImeiClean,
       data.tipoProducto || (data.isDummy ? 'Dummy' : 'LDU'),
-      'Cambio de terminal',
+      actionLabel,
       data.motivo || 'Cambio de terminal',
       data.dispositivoRetirado || data.modeloAnterior || '',
       data.imeiRetirado || data.imeiAnterior || '',
       data.observaciones || '',
-      data.usuario || '',
+      actorUser,
       targetRow || ''
     ]);
 
     return {
       success: true,
-      message: 'Cambio de terminal guardado: actualizado en LDUS DUMMY STOCK y añadido a DEVOLUCIONES.',
+      message: stockInserted
+        ? `Cambio guardado: terminal retirado en DEVOLUCIONES y nuevo terminal añadido a LDUS DUMMY STOCK (Fila ${targetRow}).`
+        : 'Cambio de terminal guardado: fila actualizada en LDUS DUMMY STOCK y añadido a DEVOLUCIONES.',
       stockUpdated: stockUpdated,
+      inserted: stockInserted,
       targetRow: targetRow,
       devolucionRow: devRow
     };
@@ -2076,61 +2417,193 @@ function handleReportTerminalChange(ss, data) {
   }
 }
 
-function handleUpdateFeishuImei(ss, data) {
+function _resolveStoreMetaFromMaster(ss, tienda, rms) {
+  const out = { rms: String(rms || '').trim(), cuenta: '', nombre: String(tienda || '').trim(), numMesas: 1 };
+  const storesSheet = getSheetDefensive(ss, 'Tiendas');
+  if (!storesSheet) return out;
+  const rows = getFastValues(storesSheet);
+  if (rows.length <= 1) return out;
+  const tNorm = normalizeAuthStr(tienda);
+  const rNorm = normalizeAuthStr(rms);
+  for (let i = 1; i < rows.length; i++) {
+    const rowRms = normalizeAuthStr(rows[i][0]);
+    const rowName = normalizeAuthStr(rows[i][2]);
+    if ((tNorm && rowName === tNorm) || (rNorm && rowRms === rNorm)) {
+      out.rms = rows[i][0] || out.rms;
+      out.cuenta = rows[i][1] || '';
+      out.nombre = rows[i][2] || out.nombre;
+      out.numMesas = Number(rows[i][4]) || 1;
+      break;
+    }
+  }
+  return out;
+}
+
+function handleAddLdusStockDevice(ss, data, session) {
   const lock = LockService.getScriptLock();
   try {
     lock.waitLock(15000);
-    const sheet = ensureLdusStockSheet(ss);
-    
-    // 1. Determinar fila exacta
-    let targetRow = Number(data.excelRow || data.row || 0);
+    const tienda = String(data.tienda || data.storeName || '').trim();
+    const modelo = String(data.modelo || '').trim();
+    if (!tienda || !modelo) {
+      return { success: false, message: 'Tienda y modelo son obligatorios para añadir un terminal.' };
+    }
 
-    // Si no tenemos número de fila o es inválido, buscar por StoreCode/Tienda + Mesa + Modelo
-    if (!targetRow || targetRow < 2) {
-      const fastValues = getFastValues(sheet);
-      const targetStore = String(data.rms || data.storeCode || data.tienda || '').trim().toLowerCase();
-      const targetMesa = String(data.mesa || '').trim().toLowerCase();
-      const targetMod = String(data.modeloAnterior || data.modelo || '').trim().toLowerCase();
-
-      for (let i = 1; i < fastValues.length; i++) {
-        const rRms = String(fastValues[i][1] || '').trim().toLowerCase(); // Col B (StoreCode)
-        const rTienda = String(fastValues[i][2] || '').trim().toLowerCase(); // Col C (Tienda)
-        const rMesa = String(fastValues[i][4] || '').trim().toLowerCase(); // Col E (Mesa)
-        const rMod = String(fastValues[i][5] || '').trim().toLowerCase(); // Col F (Producto)
-
-        if ((rRms === targetStore || rTienda === targetStore) && rMesa === targetMesa && rMod === targetMod) {
-          targetRow = i + 1;
-          break;
-        }
+    if (session && !isAdminSession(session)) {
+      const allowedStores = getUserAllowedStoresMap(ss, session);
+      if (!isStoreAllowedForUser(allowedStores, tienda, data.rms || data.storeCode)) {
+        return { success: false, message: 'No tienes permisos para añadir terminales a esta tienda' };
       }
     }
 
+    const sheet = ensureLdusStockSheet(ss);
+    const meta = _resolveStoreMetaFromMaster(ss, tienda, data.rms || data.storeCode);
+    const retailer = data.retailer || data.cuenta || meta.cuenta || '';
+    const storeCode = data.storeCode || data.rms || meta.rms || '';
+    const numMesas = Number(data.numMesas || meta.numMesas || 1);
+    const mesa = String(data.mesa || data.mueble || 'Mesa 1').trim();
+    const isDummy = Boolean(data.isDummy || String(data.tipologia || '').toLowerCase().includes('dummy'));
+    const imei = isDummy ? '' : String(data.imei || '').trim();
+    const estado = isDummy ? 'Maqueta dummy' : (imei ? 'Disponible en tienda' : 'Sin asignar');
+    const observacion = String(data.observaciones || data.observacionCambio || '').trim();
+    const tipoAccion = String(data.tipoAccion || 'Alta nueva implantación').trim();
+    const actor = (session && session.email) || data.usuario || '';
+
+    sheet.appendRow([
+      retailer,
+      storeCode,
+      meta.nombre || tienda,
+      numMesas,
+      mesa,
+      modelo,
+      imei,
+      estado,
+      '',
+      observacion,
+      tipoAccion,
+      actor,
+      new Date()
+    ]);
+    SpreadsheetApp.flush();
+    const newRow = sheet.getLastRow();
+
+    let auditSheet = getSheetDefensive(ss, 'Registro_Feishu_IMEIs');
+    if (!auditSheet) {
+      auditSheet = ss.insertSheet('Registro_Feishu_IMEIs');
+      auditSheet.appendRow([
+        'Fecha/Hora', 'Retailer', 'StoreCode', 'Tienda', 'Mesa', 'Posición',
+        'Modelo', 'Código', 'IMEI', 'Tipología', 'Acción', 'Motivo',
+        'Modelo Anterior', 'IMEI Anterior', 'Observaciones', 'Usuario', 'Fila Hoja'
+      ]);
+    }
+    auditSheet.appendRow([
+      data.timestamp || new Date().toISOString(),
+      retailer,
+      storeCode,
+      meta.nombre || tienda,
+      mesa,
+      data.posicion || '',
+      modelo,
+      data.codigo || '',
+      imei,
+      isDummy ? 'Dummy' : 'LDU',
+      tipoAccion,
+      'Alta en mesa',
+      '',
+      '',
+      observacion,
+      actor,
+      newRow
+    ]);
+
+    return {
+      success: true,
+      inserted: true,
+      row: newRow,
+      message: `Terminal '${modelo}' añadido a LDUS DUMMY STOCK (Fila ${newRow}).`
+    };
+  } catch (err) {
+    return { success: false, message: 'Error añadiendo terminal a LDUS DUMMY STOCK: ' + err.toString() };
+  } finally {
+    try { lock.releaseLock(); } catch (e) {}
+  }
+}
+
+function handleUpdateFeishuImei(ss, data, session) {
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(15000);
+    if (session && !isAdminSession(session)) {
+      const allowedStores = getUserAllowedStoresMap(ss, session);
+      if (!isStoreAllowedForUser(allowedStores, data.tienda || data.storeName, data.rms || data.storeCode)) {
+        return { success: false, message: 'No tienes permisos para modificar terminales de esta tienda' };
+      }
+    }
+    const sheet = ensureLdusStockSheet(ss);
+    const fastValues = getFastValues(sheet);
+
+    let targetRow = _findVerifiedStockRow(
+      fastValues,
+      Number(data.excelRow || data.row || 0),
+      data.rms || data.storeCode || data.tienda || '',
+      data.mesa || '',
+      data.modeloAnterior || data.modelo || '',
+      data.imeiAnterior || ''
+    );
+
     let cloudUpdated = false;
+    let inserted = false;
+    const isDummyRow = Boolean(data.isDummy || String(data.tipologia || '').toLowerCase().includes('dummy'));
+    const imeiVal = isDummyRow ? '' : (data.imei !== undefined ? String(data.imei) : '');
+    const estadoVal = data.estado || (isDummyRow ? 'Maqueta dummy' : (imeiVal ? 'Disponible en tienda' : 'Sin asignar'));
+    const actorUser = (session && session.email) || data.usuario || '';
+
     if (targetRow && targetRow >= 2 && targetRow <= sheet.getLastRow()) {
       // Si se envió un nuevo modelo (o cambio), actualizar Col F (6)
       if (data.modelo) {
         sheet.getRange(targetRow, 6).setValue(String(data.modelo));
       }
       // Col G (7): IMEI
-      sheet.getRange(targetRow, 7).setValue(data.imei !== undefined ? String(data.imei) : '');
+      sheet.getRange(targetRow, 7).setValue(imeiVal);
       // Col H (8): Estado
-      sheet.getRange(targetRow, 8).setValue(data.estado || (data.isDummy ? 'Maqueta dummy' : 'Disponible en tienda'));
+      sheet.getRange(targetRow, 8).setValue(estadoVal);
       // Col J (10): Observación
       if (data.observacionCambio || data.observaciones) {
         sheet.getRange(targetRow, 10).setValue(String(data.observacionCambio || data.observaciones));
       }
       if (sheet.getLastColumn() >= 13) {
         sheet.getRange(targetRow, 11).setValue(data.tipoAccion || 'Asignación IMEI');
-        sheet.getRange(targetRow, 12).setValue(data.usuario || '');
+        sheet.getRange(targetRow, 12).setValue(actorUser);
         sheet.getRange(targetRow, 13).setValue(new Date());
       }
       cloudUpdated = true;
+    } else if (data.modelo && (data.tienda || data.storeName)) {
+      // Si la fila no existía aún en LDUS DUMMY STOCK, crearla automáticamente
+      const meta = _resolveStoreMetaFromMaster(ss, data.tienda || data.storeName, data.rms || data.storeCode);
+      sheet.appendRow([
+        data.cuenta || data.retailer || meta.cuenta || '',
+        data.rms || data.storeCode || meta.rms || '',
+        meta.nombre || data.tienda || data.storeName || '',
+        Number(data.numMesas || meta.numMesas || 1),
+        data.mesa || 'Mesa 1',
+        String(data.modelo),
+        imeiVal,
+        estadoVal,
+        '',
+        String(data.observacionCambio || data.observaciones || ''),
+        data.tipoAccion || 'Alta nueva implantación',
+        actorUser,
+        new Date()
+      ]);
+      targetRow = sheet.getLastRow();
+      cloudUpdated = true;
+      inserted = true;
     }
 
-    // Si es un cambio de modelo o rotura con sustitución, registrar automáticamente la devolución en 'DEVOLUCIONES'
+    // Si es un cambio de modelo o rotura con sustitución, registrar la devolución sin liberar el lock ni borrar la fila actualizada
     if (data.tipoAccion === 'Cambio de modelo' || data.modeloAnterior || data.isDevolucion) {
       try {
-        handleRecordDevolucion(ss, {
+        _recordDevolucionInternal(ss, {
           retailer: data.cuenta || data.retailer || '',
           storeCode: data.rms || data.storeCode || '',
           tienda: data.tienda || '',
@@ -2138,10 +2611,10 @@ function handleUpdateFeishuImei(ss, data) {
           imei: data.imeiAnterior || data.imeiRetirado || '',
           estado: data.motivoCambio || data.tipoAccion || 'Cambio de modelo',
           mueble: data.mesa || 'Mesa 1',
-          devolucionesFF: data.usuario || 'Field Force',
+          devolucionesFF: (session && session.email) || data.usuario || 'Field Force',
           tipoProducto: data.tipologia || (data.isDummy ? 'Dummy' : 'LDU'),
           fechaCheck: data.fecha || ''
-        });
+        }, { deleteFromStock: false });
       } catch (devErr) {
         console.warn('Error registrando devolución automática:', devErr);
       }
@@ -2180,10 +2653,13 @@ function handleUpdateFeishuImei(ss, data) {
     return {
       success: true,
       cloudUpdated: cloudUpdated,
+      inserted: inserted,
       row: targetRow,
-      message: cloudUpdated 
-        ? `Guardado directamente en Google Sheets (LDUS DUMMY STOCK, Fila ${targetRow})`
-        : 'Registrado en el historial de la nube.'
+      message: inserted
+        ? `Nuevo terminal añadido en Google Sheets (LDUS DUMMY STOCK, Fila ${targetRow})`
+        : (cloudUpdated 
+          ? `Guardado directamente en Google Sheets (LDUS DUMMY STOCK, Fila ${targetRow})`
+          : 'Registrado en el historial de la nube.')
     };
   } catch (err) {
     return { success: false, message: 'Error al guardar en Google Sheets: ' + err.toString() };
@@ -2192,7 +2668,7 @@ function handleUpdateFeishuImei(ss, data) {
   }
 }
 
-function handleBulkUpdateFeishuImeis(ss, data) {
+function handleBulkUpdateFeishuImeis(ss, data, session) {
   const items = Array.isArray(data.items) ? data.items : [];
   if (items.length === 0) {
     return { success: true, count: 0, message: 'No hay elementos para actualizar' };
@@ -2201,33 +2677,60 @@ function handleBulkUpdateFeishuImeis(ss, data) {
   const lock = LockService.getScriptLock();
   try {
     lock.waitLock(25000);
-    const sheet = ensureLdusStockSheet(ss);
-    const lastRow = sheet.getLastRow();
-    let updatedCount = 0;
+    const isAdmin = !session || isAdminSession(session);
+    const allowedStores = !isAdmin ? getUserAllowedStoresMap(ss, session) : null;
+    if (!isAdmin) {
+      for (let k = 0; k < items.length; k++) {
+        const it = items[k];
+        if (!isStoreAllowedForUser(allowedStores, it.tienda || it.storeName, it.rms || it.storeCode)) {
+          return { success: false, message: 'No tienes permisos para modificar terminales de la tienda ' + (it.tienda || it.rms || '') };
+        }
+      }
+    }
 
-    // Actualización de celdas en LDUS DUMMY STOCK
-    items.forEach(item => {
-      const row = Number(item.excelRow || item.row || 0);
+    const sheet = ensureLdusStockSheet(ss);
+    const fastValues = getFastValues(sheet);
+    const lastRow = sheet.getLastRow();
+    const lastCol = sheet.getLastColumn();
+    let updatedCount = 0;
+    const failedItems = [];
+
+    // Actualización de celdas en LDUS DUMMY STOCK revalidando tienda/modelo/IMEI antes de escribir
+    items.forEach((item, idx) => {
+      const targetStore = item.rms || item.storeCode || item.tienda || '';
+      const targetMod = item.modeloAnterior || item.modelo || '';
+      const row = _findVerifiedStockRow(
+        fastValues,
+        Number(item.excelRow || item.row || 0),
+        targetStore,
+        item.mesa || '',
+        targetMod,
+        item.imeiAnterior || ''
+      );
       if (row >= 2 && row <= lastRow) {
         if (item.modelo) {
           sheet.getRange(row, 6).setValue(String(item.modelo));
+          if (fastValues[row - 1]) fastValues[row - 1][5] = String(item.modelo);
         }
-        sheet.getRange(row, 7).setValue(item.imei !== undefined ? String(item.imei) : '');
+        const imeiVal = item.imei !== undefined ? String(item.imei) : '';
+        sheet.getRange(row, 7).setValue(imeiVal);
+        if (fastValues[row - 1]) fastValues[row - 1][6] = imeiVal;
+
         sheet.getRange(row, 8).setValue(item.estado || (item.isDummy ? 'Maqueta dummy' : 'Disponible en tienda'));
         if (item.observacionCambio || item.observaciones) {
           sheet.getRange(row, 10).setValue(String(item.observacionCambio || item.observaciones));
         }
-        if (sheet.getLastColumn() >= 13) {
+        if (lastCol >= 13) {
           sheet.getRange(row, 11).setValue(item.tipoAccion || 'Asignación IMEI');
-          sheet.getRange(row, 12).setValue(item.usuario || data.usuario || '');
+          sheet.getRange(row, 12).setValue((session && session.email) || item.usuario || data.usuario || '');
           sheet.getRange(row, 13).setValue(new Date());
         }
         updatedCount++;
 
-        // Registrar devolución si es cambio de modelo
+        // Registrar devolución sin liberar el ScriptLock exterior ni borrar la fila actualizada
         if (item.tipoAccion === 'Cambio de modelo' || item.modeloAnterior) {
           try {
-            handleRecordDevolucion(ss, {
+            _recordDevolucionInternal(ss, {
               retailer: item.cuenta || item.retailer || '',
               storeCode: item.rms || item.storeCode || '',
               tienda: item.tienda || '',
@@ -2235,12 +2738,17 @@ function handleBulkUpdateFeishuImeis(ss, data) {
               imei: item.imeiAnterior || '',
               estado: item.motivoCambio || item.tipoAccion || 'Cambio de modelo',
               mueble: item.mesa || 'Mesa 1',
-              devolucionesFF: item.usuario || data.usuario || 'Field Force',
+              devolucionesFF: (session && session.email) || item.usuario || data.usuario || 'Field Force',
               tipoProducto: item.tipologia || (item.isDummy ? 'Dummy' : 'LDU'),
               fechaCheck: item.fecha || ''
-            });
-          } catch(e) {}
+            }, { deleteFromStock: false });
+          } catch (e) {
+            console.warn('Error registrando devolución en lote (item ' + idx + '):', e);
+            failedItems.push({ index: idx, tienda: item.tienda || '', modelo: item.modelo || '', error: e.toString() });
+          }
         }
+      } else {
+        failedItems.push({ index: idx, tienda: item.tienda || '', modelo: item.modelo || '', error: 'Fila no localizada o no coincide en hoja' });
       }
     });
 
@@ -2282,8 +2790,9 @@ function handleBulkUpdateFeishuImeis(ss, data) {
       success: true,
       count: items.length,
       updatedInSheet: updatedCount,
+      failedItems: failedItems,
       cloudUpdated: true,
-      message: `Se han actualizado ${items.length} terminales directamente en Google Sheets (LDUS DUMMY STOCK).`
+      message: `Se han actualizado ${updatedCount} de ${items.length} terminales en Google Sheets (LDUS DUMMY STOCK).`
     };
   } catch (err) {
     return { success: false, message: 'Error al sincronizar lote en Google Sheets: ' + err.toString() };
@@ -2409,27 +2918,83 @@ function handleInitLdusStockSheet(ss, data) {
   const lock = LockService.getScriptLock();
   try {
     lock.waitLock(30000);
-    let sheet = getSheetDefensive(ss, 'LDUS DUMMY STOCK');
-    if (!sheet) {
-      sheet = ss.insertSheet('LDUS DUMMY STOCK');
-    }
-    
     const rows = Array.isArray(data.rows) ? data.rows : [];
     if (rows.length === 0) {
       return { success: false, message: 'No se recibieron filas para insertar.' };
     }
 
+    const headers = [
+      'Retailer', 'StoreCode', 'Tienda', 'Nº mesas', 'Mesa', 'Producto (listado)',
+      'IMEI', 'Estado', 'Otros IMEI (unidades adicionales)', 'Observación',
+      'Tipo Acción', 'Usuario Modificación', 'Fecha Modificación'
+    ];
+
+    // Modo atómico con hoja temporal (__STAGING): nunca borra 'LDUS DUMMY STOCK' hasta completar todos los bloques
+    if (data.stagingMode) {
+      const stagingName = 'LDUS DUMMY STOCK__STAGING';
+      let staging = ss.getSheetByName(stagingName);
+      if (!staging) {
+        staging = ss.insertSheet(stagingName);
+      }
+      if (Number(data.chunkIndex) === 0 || data.clearExisting) {
+        if (data.clearExisting && data.confirmClear !== true) {
+          return { success: false, message: 'Se requiere confirmClear: true para reemplazar la tabla maestra.' };
+        }
+        staging.clear();
+        staging.appendRow(headers);
+      } else if (staging.getLastRow() === 0) {
+        staging.appendRow(headers);
+      }
+
+      const stStartRow = staging.getLastRow() + 1;
+      staging.getRange(stStartRow, 1, rows.length, rows[0].length).setValues(rows);
+
+      if (!data.isFinalChunk) {
+        return {
+          success: true,
+          staged: true,
+          message: `Bloque ${Number(data.chunkIndex || 0) + 1} preparado en staging (${staging.getLastRow() - 1} filas acumuladas).`,
+          totalRows: staging.getLastRow() - 1
+        };
+      }
+
+      const allStaged = getFastValues(staging);
+      if (allStaged.length < 2) {
+        return { success: false, message: 'El staging final está vacío; se aborta la sustitución para proteger los datos.' };
+      }
+
+      let master = getSheetDefensive(ss, 'LDUS DUMMY STOCK');
+      if (!master) {
+        master = ss.insertSheet('LDUS DUMMY STOCK');
+      }
+      master.clear();
+      master.getRange(1, 1, allStaged.length, allStaged[0].length).setValues(allStaged);
+      SpreadsheetApp.flush();
+      try { ss.deleteSheet(staging); } catch (delStErr) { console.warn('Aviso eliminando staging:', delStErr); }
+
+      return {
+        success: true,
+        atomicSwap: true,
+        message: `Reemplazo atómico completado en 'LDUS DUMMY STOCK'. Total filas en hoja: ${master.getLastRow()}.`,
+        totalRows: master.getLastRow()
+      };
+    }
+
+    // Modo legado protegido
+    let sheet = getSheetDefensive(ss, 'LDUS DUMMY STOCK');
+    if (!sheet) {
+      sheet = ss.insertSheet('LDUS DUMMY STOCK');
+    }
+
     if (data.clearExisting) {
+      if (data.confirmClear !== true) {
+        return { success: false, message: 'Borrado rechazado: falta confirmClear: true.' };
+      }
       sheet.clear();
     }
 
-    // Cabecera si la hoja está vacía
     if (sheet.getLastRow() === 0) {
-      sheet.appendRow([
-        'Retailer', 'StoreCode', 'Tienda', 'Nº mesas', 'Mesa', 'Producto (listado)',
-        'IMEI', 'Estado', 'Otros IMEI (unidades adicionales)', 'Observación',
-        'Tipo Acción', 'Usuario Modificación', 'Fecha Modificación'
-      ]);
+      sheet.appendRow(headers);
     }
 
     const startRow = sheet.getLastRow() + 1;
