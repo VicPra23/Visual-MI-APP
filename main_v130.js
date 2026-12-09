@@ -3,7 +3,7 @@
  */
 
 const APP_CONFIG = {
-    scriptUrl: 'https://script.google.com/macros/s/AKfycbzqqJU22eH9TT7ksgPN_mbm2oBSmDTYzhKa9mc9UTiLMBUKF8KWL8GwCvXdb-AZWChU9A/exec',
+    scriptUrl: 'https://script.google.com/macros/s/AKfycbyLTiCpetmL9zX0Sit8JHOBh33eiwwVXs7o2d02TUHkhigbICaKJBrnnqZ-tcRxJZxHAw/exec',
     currentUser: null,
     currentReport: {
         category: '',
@@ -322,19 +322,23 @@ function ensureAdminStoresHydrated() {
         ? window.REAL_STORES_DATA.stores
         : (typeof LOCAL_FALLBACK_STORES !== 'undefined' ? LOCAL_FALLBACK_STORES : []);
 
-    if (!masterStores || masterStores.length === 0) return;
+    if (Array.isArray(masterStores) && masterStores.length > 0) {
+        masterStores.forEach(s => {
+            const z = window.getStoreAMZone(s);
+            const amName = window.getStoreAMName(s);
+            s.zona = z;
+            s.region = z;
+            s.area = z;
+            if (!s.am) s.am = amName;
+        });
+    }
 
-    masterStores.forEach(s => {
-        const z = window.getStoreAMZone(s);
-        const amName = window.getStoreAMName(s);
-        s.zona = z;
-        s.region = z;
-        s.area = z;
-        if (!s.am) s.am = amName;
-    });
+    const user = APP_CONFIG.currentUser;
+    const hasLiveList = Array.isArray(user.tiendas) && (user.tiendas.length > 0 || Boolean(user._hasLiveTiendas));
 
-    if (isUserAdmin(APP_CONFIG.currentUser)) {
-        APP_CONFIG.currentUser.tiendas = masterStores.map(s => {
+    if (isUserAdmin(user) && !hasLiveList) {
+        if (!masterStores || masterStores.length === 0) return;
+        user.tiendas = masterStores.map(s => {
             const z = window.getStoreAMZone(s);
             const amName = window.getStoreAMName(s);
             return {
@@ -358,26 +362,40 @@ function ensureAdminStoresHydrated() {
                 am: amName || s.am || ''
             };
         });
-    } else if (Array.isArray(APP_CONFIG.currentUser.tiendas)) {
-        APP_CONFIG.currentUser.tiendas.forEach(t => {
+    } else if (Array.isArray(user.tiendas)) {
+        user.tiendas.forEach(t => {
+            if (!t || typeof t !== 'object') return;
+            if (!t.nombre && t.tienda) t.nombre = t.tienda;
+            const liveGpv = String(t.usuario !== undefined && t.usuario !== '' ? t.usuario : (t.gpv !== undefined && t.gpv !== '' ? t.gpv : (t.owner || ''))).trim();
+            t.usuario = liveGpv;
+            t.gpv = liveGpv;
+            t.owner = liveGpv;
+
+            const tNorm = normalizeString(t.nombre || t.tienda || '');
+            const tRms = String(t.rms || t.StoreCode || '').trim().toUpperCase();
+            const m = (masterStores && masterStores.length > 0)
+                ? masterStores.find(s =>
+                    (tRms && String(s.rms || '').trim().toUpperCase() === tRms) ||
+                    normalizeString(s.nombre) === tNorm
+                )
+                : null;
+            if (m) {
+                if ((t.Mesa === undefined || t.Mesa === null || t.Mesa === '') && m.Mesa !== undefined) t.Mesa = m.Mesa;
+                if ((t.Columna === undefined || t.Columna === null || t.Columna === '') && m.Columna) t.Columna = m.Columna;
+                if ((t.Wall === undefined || t.Wall === null || t.Wall === '') && m.Wall) t.Wall = m.Wall;
+                if (!t['Top Table'] && m['Top Table']) t['Top Table'] = m['Top Table'];
+                if (!t['Lightbox Column'] && m['Lightbox Column']) t['Lightbox Column'] = m['Lightbox Column'];
+                if (!t['Lightbox Wall'] && m['Lightbox Wall']) t['Lightbox Wall'] = m['Lightbox Wall'];
+                if (!t['Url Guia'] && m['Url Guia']) t['Url Guia'] = m['Url Guia'];
+                if (!t['Tipo de mesa'] && m['Tipo de mesa']) t['Tipo de mesa'] = m['Tipo de mesa'];
+            }
+
             const z = window.getStoreAMZone(t);
             const amName = window.getStoreAMName(t);
             t.zona = z;
             t.region = z;
             t.area = z;
-            if (!t.am) t.am = amName;
-            const tNorm = normalizeString(t.nombre || t.tienda || '');
-            const tRms = String(t.rms || t.StoreCode || '').trim().toUpperCase();
-            const m = masterStores.find(s =>
-                (tRms && String(s.rms || '').trim().toUpperCase() === tRms) ||
-                normalizeString(s.nombre) === tNorm
-            );
-            if (m) {
-                if (!t.Columna && m.Columna) t.Columna = m.Columna;
-                if (!t.Wall && m.Wall) t.Wall = m.Wall;
-                if (!t['Top Table'] && m['Top Table']) t['Top Table'] = m['Top Table'];
-                if (!t['Lightbox Column'] && m['Lightbox Column']) t['Lightbox Column'] = m['Lightbox Column'];
-            }
+            if (!t.am) t.am = amName || (m && m.am) || '';
         });
     }
 }
@@ -730,53 +748,58 @@ window.renderTiendasView = function() {
     
     if (!window.tiendasFiltersInitialized) {
         window.tiendasFiltersInitialized = true;
-        
+        const prevCuenta = filterCuenta ? filterCuenta.value : 'all';
+        const prevUsuario = filterUsuario ? filterUsuario.value : 'all';
+
         // Rellenar select de Cuentas
         const cuentas = [...new Set(stores.map(t => String(t.cuenta || '').trim()))].filter(Boolean).sort();
-        filterCuenta.innerHTML = '<option value="all">Todas las Cuentas</option>';
-        cuentas.forEach(c => {
-            const opt = document.createElement('option');
-            opt.value = c; opt.textContent = c;
-            filterCuenta.appendChild(opt);
-        });
-        
-        // Función para actualizar el select de Tiendas
+        if (filterCuenta) {
+            filterCuenta.innerHTML = '<option value="all">Todas las Cuentas</option>';
+            cuentas.forEach(c => {
+                const opt = document.createElement('option');
+                opt.value = c; opt.textContent = c;
+                filterCuenta.appendChild(opt);
+            });
+            filterCuenta.value = (prevCuenta && cuentas.includes(prevCuenta)) ? prevCuenta : 'all';
+        }
+
+        // Función para actualizar el select de Tiendas leyendo siempre la lista viva
         window.updateSelectTiendas = function() {
-            const filterTienda = document.getElementById('tiendas-filter-tienda');
-            const filterUsuario = document.getElementById('tiendas-filter-usuario');
-            const selectedCuenta = filterCuenta.value;
-            const selectedUsuario = filterUsuario && filterUsuario.style.display !== 'none' ? filterUsuario.value : 'all';
-            
-            if (filterTienda) {
-                const currentVal = filterTienda.value;
+            const fTienda = document.getElementById('tiendas-filter-tienda');
+            const fCuenta = document.getElementById('tiendas-filter-cuenta');
+            const fUsuario = document.getElementById('tiendas-filter-usuario');
+            const liveStoresList = (APP_CONFIG.currentUser && APP_CONFIG.currentUser.tiendas) || [];
+            const selectedCuenta = fCuenta ? fCuenta.value : 'all';
+            const selectedUsuario = fUsuario && fUsuario.style.display !== 'none' ? fUsuario.value : 'all';
+
+            if (fTienda) {
+                const currentVal = fTienda.value;
                 const filterList = document.getElementById('tiendas-filter-tienda-list');
                 if (filterList) {
                     filterList.innerHTML = '';
-                    let storesFiltered = stores;
-                    
+                    let storesFiltered = liveStoresList;
+
                     if (selectedCuenta !== 'all') {
                         storesFiltered = storesFiltered.filter(t => String(t.cuenta || '').trim() === selectedCuenta);
                     }
                     if (selectedUsuario !== 'all') {
                         storesFiltered = storesFiltered.filter(t => String(t.usuario || t.owner || '').trim() === selectedUsuario);
                     }
-                    
+
                     const tiendas = [...new Set(storesFiltered.map(t => String(t.nombre || '').trim()))].filter(Boolean).sort();
                     tiendas.forEach(t => {
                         const opt = document.createElement('option');
                         opt.value = t;
                         filterList.appendChild(opt);
                     });
-                    
-                    if (!tiendas.includes(currentVal)) {
-                        filterTienda.value = '';
+
+                    if (currentVal && !tiendas.includes(currentVal)) {
+                        fTienda.value = '';
                     }
                 }
             }
         };
-        
-        window.updateSelectTiendas();
-        
+
         // Rellenar select de Usuarios (Admin y AM)
         if ((isAdmin || isAM) && filterUsuario) {
             filterUsuario.style.display = 'inline-block';
@@ -787,27 +810,41 @@ window.renderTiendasView = function() {
                 opt.value = u; opt.textContent = u;
                 filterUsuario.appendChild(opt);
             });
+            filterUsuario.value = (prevUsuario && usuarios.includes(prevUsuario)) ? prevUsuario : 'all';
         } else if (filterUsuario) {
             filterUsuario.style.display = 'none';
         }
-        
-        // Event Listeners
-        filterCuenta.addEventListener('change', () => {
-            if(filterTienda) filterTienda.value = ''; // Reset tienda when cuenta changes
-            window.updateSelectTiendas();
-            renderTiendasGrid();
-        });
-        filterTienda.addEventListener('input', renderTiendasGrid);
-        filterTienda.addEventListener('change', renderTiendasGrid);
-        if (filterUsuario) {
-            filterUsuario.addEventListener('change', () => {
-                if(filterTienda) filterTienda.value = ''; // Reset tienda when usuario changes
-                window.updateSelectTiendas();
-                renderTiendasGrid();
-            });
+
+        window.updateSelectTiendas();
+
+        // Event Listeners (adjuntar una sola vez aunque cambien los filtros por sync en vivo)
+        if (!window.tiendasFilterListenersAttached) {
+            window.tiendasFilterListenersAttached = true;
+            if (filterCuenta) {
+                filterCuenta.addEventListener('change', () => {
+                    if (filterTienda) filterTienda.value = '';
+                    window.updateSelectTiendas();
+                    renderTiendasGrid();
+                });
+            }
+            if (filterTienda) {
+                filterTienda.addEventListener('input', renderTiendasGrid);
+                filterTienda.addEventListener('change', renderTiendasGrid);
+            }
+            if (filterUsuario) {
+                filterUsuario.addEventListener('change', () => {
+                    if (filterTienda) filterTienda.value = '';
+                    window.updateSelectTiendas();
+                    renderTiendasGrid();
+                });
+            }
         }
     }
-    
+
+    if (typeof window.refreshLiveTiendasInBackground === 'function') {
+        window.refreshLiveTiendasInBackground(false);
+    }
+
     renderTiendasGrid();
 };
 
@@ -1811,6 +1848,10 @@ async function loadDashboard() {
             throw new Error(data.message || 'Error del servidor al leer reportes');
         }
         
+        if (data.hasLiveTiendas && Array.isArray(data.tiendas) && typeof window.applyLiveTiendasUpdate === 'function') {
+            window.applyLiveTiendasUpdate(data.tiendas, { refreshUI: true });
+        }
+
         // No descartar filas por ID ausente ni por diferencias de formato en tienda
         let userReports = (data.recentReports || []).filter(r => {
             if (!r) return false;
@@ -3886,6 +3927,9 @@ async function handleLogin(e) {
 
         console.log("Login Response:", response);
         if (response.success) {
+            if (response.user && Array.isArray(response.user.tiendas)) {
+                response.user._hasLiveTiendas = true;
+            }
             APP_CONFIG.currentUser = response.user;
             ensureAdminStoresHydrated();
             APP_CONFIG.sessionToken = response.sessionToken;
@@ -6998,11 +7042,15 @@ window.startLiveIncidentWatcher = function() {
         try {
             const isAdmin = isUserAdmin(APP_CONFIG.currentUser);
             
-            // 1. Sincronización silenciosa de incidencias
+            // 1. Sincronización silenciosa de incidencias y tiendas en vivo
             const dashRes = await callApi({ 
                 action: 'getDashboardData',
                 rol: isAdmin ? 'ADMIN' : (isUserAM(APP_CONFIG.currentUser) ? 'AM' : (APP_CONFIG.currentUser?.rol || 'usuario'))
             });
+
+            if (dashRes && dashRes.hasLiveTiendas && Array.isArray(dashRes.tiendas) && typeof window.applyLiveTiendasUpdate === 'function') {
+                window.applyLiveTiendasUpdate(dashRes.tiendas, { refreshUI: true });
+            }
 
             if (dashRes && dashRes.recentReports) {
                 let userReports = (dashRes.recentReports || []).filter(r => r && (r.id || r.tienda) && String(r.tienda || r.tipo || '').trim() !== '');
@@ -8088,55 +8136,27 @@ function normalizeAccountName(cuenta) {
 // Obtener las tiendas accesibles respetando los roles: Standard, AM y Administrador
 function getUserAccessibleStores() {
     const user = APP_CONFIG.currentUser;
+    if (user && typeof ensureAdminStoresHydrated === 'function') {
+        ensureAdminStoresHydrated();
+    }
+
+    // Prioridad absoluta a la lista viva de la hoja Tiendas en sesión (Admin, AM y GPV)
+    if (user && Array.isArray(user.tiendas) && (user.tiendas.length > 0 || Boolean(user._hasLiveTiendas))) {
+        return user.tiendas;
+    }
+
     const isAdmin = !user || isUserAdmin(user);
     const isAM = user && isUserAM(user);
     
-    // Lista maestra completa (las 236 tiendas reales de LDUS DUMMY STORE en Feishu)
+    // Lista maestra completa de respaldo (modo demo / sesiones legacy sin user.tiendas)
     const masterStores = (window.REAL_STORES_DATA && window.REAL_STORES_DATA.stores && window.REAL_STORES_DATA.stores.length > 0)
         ? window.REAL_STORES_DATA.stores
         : LOCAL_FALLBACK_STORES;
 
-    // 1. ADMINISTRADOR (o sin sesión iniciada / modo demo de pruebas):
-    // Acceso total a las 236 tiendas de todas las cuentas
     if (isAdmin) {
         return masterStores;
     }
 
-    // 2. Si el usuario tiene tiendas explícitamente asignadas en su perfil (user.tiendas):
-    // Prioridad máxima: Respetar estrictamente su asignación personal directa
-    const userStores = (user && Array.isArray(user.tiendas)) ? user.tiendas : [];
-    if (userStores.length > 0) {
-        const allowedNames = new Set(userStores.map(t => normalizeString(t.nombre || t.tienda || '')));
-        const allowedRms = new Set(userStores.map(t => String(t.rms || t.StoreCode || '').trim().toUpperCase()).filter(Boolean));
-
-        const matched = masterStores.filter(s => {
-            const normName = normalizeString(s.nombre);
-            const normRms = String(s.rms || '').trim().toUpperCase();
-            return allowedNames.has(normName) || (normRms && allowedRms.has(normRms));
-        });
-
-        if (matched.length > 0) {
-            return matched;
-        }
-
-        // Si no hubo coincidencia en masterStores, mapear directamente userStores
-        return userStores.map(t => ({
-            nombre: t.nombre || t.tienda,
-            cuenta: t.cuenta,
-            rms: t.rms || t.StoreCode || '',
-            Mesa: parseInt(t.Mesa) || 0,
-            Columna: parseInt(t.Columna) || 0,
-            Wall: parseInt(t.Wall) || 0,
-            'Top Table': t['Top Table'] || '',
-            'Lightbox Column': t['Lightbox Column'] || '',
-            'Lightbox Wall': t['Lightbox Wall'] || '',
-            gpv: t.gpv || user.nombre || '',
-            area: t.area || user.area || ''
-        }));
-    }
-
-    // 3. AREA MANAGER (AM) sin lista explícita en su perfil:
-    // Acceso a las tiendas de su área/región o de las que es AM
     if (isAM) {
         const userNorm = normalizeString(user.nombre || user.usuario || user.email || '');
         const userRegion = normalizeString(user.area || user.region || user.zona || '');
@@ -8154,8 +8174,6 @@ function getUserAccessibleStores() {
         }
     }
 
-    // 4. USUARIO ESTÁNDAR / GPV / PROMOTOR sin lista explícita:
-    // Filtramos por las tiendas donde el usuario figura como GPV asignado
     const userNameNorm = normalizeString(user.nombre || user.usuario || user.email || '');
     const matched = masterStores.filter(s => {
         const normGpv = normalizeString(s.gpv || s.usuario || '');
@@ -8206,6 +8224,289 @@ function getStoreImeiDevices(storeOrName) {
     return [];
 }
 window.getStoreImeiDevices = getStoreImeiDevices;
+
+// Genera los dispositivos iniciales reales por clúster para una tienda nueva añadida en la hoja Tiendas
+function buildDefaultDevicesForNewStore(storeObj) {
+    const storeName = String((storeObj && (storeObj.nombre || storeObj.tienda)) || '').trim();
+    if (!storeName) return [];
+    const mesaCount = Math.max(1, Math.min(3, parseInt(storeObj && storeObj.Mesa, 10) || 1));
+    const cuenta = (storeObj && storeObj.cuenta) || 'General';
+    const rms = (storeObj && (storeObj.rms || storeObj.StoreCode)) || '';
+    const usuario = String((storeObj && (storeObj.usuario || storeObj.gpv || storeObj.owner)) || '').trim();
+    const clusterKey = `cluster${mesaCount}`;
+
+    const planograms = (APP_CONFIG.campaignPlanograms && APP_CONFIG.campaignPlanograms[clusterKey])
+        ? APP_CONFIG.campaignPlanograms
+        : (window.REAL_STORES_DATA && window.REAL_STORES_DATA.cluster_planograms ? window.REAL_STORES_DATA.cluster_planograms : null);
+
+    const clusterTables = planograms && Array.isArray(planograms[clusterKey]) ? planograms[clusterKey] : null;
+    const devices = [];
+    const cleanIdBase = storeName.replace(/[^a-zA-Z0-9]/g, '_');
+
+    if (clusterTables && clusterTables.length > 0) {
+        clusterTables.forEach((tableSlots, mIdx) => {
+            const slots = Array.isArray(tableSlots) ? tableSlots : [];
+            const mesaLabel = `Mesa ${mIdx + 1}`;
+            slots.forEach((slot, sIdx) => {
+                const rawModel = String((slot && slot.modelo) || `Xiaomi Modelo ${sIdx + 1}`).trim();
+                const normModel = (typeof window.normalizeDeviceModelName === 'function')
+                    ? window.normalizeDeviceModelName(rawModel)
+                    : rawModel;
+                const rawTip = String((slot && slot.tipologia) || '').toUpperCase();
+                const isDummy = rawTip.includes('DUMMY') || normModel.toLowerCase().includes('dummy');
+                const pos = Number(slot && slot.posicion) || (sIdx + 1);
+                devices.push({
+                    id: `dev_${cleanIdBase}_m${mIdx + 1}_p${pos}`,
+                    tienda: storeName,
+                    cuenta: cuenta,
+                    rms: rms,
+                    usuario: usuario,
+                    mesa: (slot && slot.mesa) || mesaLabel,
+                    posicion: pos,
+                    tipologia: isDummy ? 'Dummy' : 'LDU',
+                    isDummy: isDummy,
+                    modelo: normModel,
+                    codigo: (slot && slot.codigo) || '',
+                    imei: '',
+                    imeiOriginal: '',
+                    estado: isDummy ? 'Maqueta dummy' : 'Sin asignar',
+                    numMesas: mesaCount,
+                    motivoCambio: '',
+                    observacionCambio: '',
+                    fechaModificacion: ''
+                });
+            });
+        });
+    } else {
+        for (let m = 1; m <= mesaCount; m++) {
+            for (let p = 1; p <= 6; p++) {
+                const isDummy = p % 2 === 0;
+                devices.push({
+                    id: `dev_${cleanIdBase}_m${m}_p${p}`,
+                    tienda: storeName,
+                    cuenta: cuenta,
+                    rms: rms,
+                    usuario: usuario,
+                    mesa: `Mesa ${m}`,
+                    posicion: p,
+                    tipologia: isDummy ? 'Dummy' : 'LDU',
+                    isDummy: isDummy,
+                    modelo: isDummy ? 'Redmi Note 15 5G Blue (Dummy)' : 'Xiaomi 14T Pro 5G',
+                    codigo: isDummy ? 'XR100006316' : 'XR100004452',
+                    imei: '',
+                    imeiOriginal: '',
+                    estado: isDummy ? 'Maqueta dummy' : 'Sin asignar',
+                    numMesas: mesaCount,
+                    motivoCambio: '',
+                    observacionCambio: '',
+                    fechaModificacion: ''
+                });
+            }
+        }
+    }
+
+    if (typeof normalizeMesa1Watch17Swap === 'function') {
+        normalizeMesa1Watch17Swap(devices);
+    }
+    return devices;
+}
+window.buildDefaultDevicesForNewStore = buildDefaultDevicesForNewStore;
+
+// Sincroniza APP_CONFIG.imeiDatabase y los filtros/vistas de Control de IMEI con la hoja viva Tiendas
+function syncImeiStoresWithLiveTiendas(options) {
+    const opts = options || {};
+    if (!APP_CONFIG.imeiDatabase) APP_CONFIG.imeiDatabase = {};
+    const liveStores = getUserAccessibleStores() || [];
+
+    const existingNormMap = {};
+    Object.keys(APP_CONFIG.imeiDatabase).forEach(k => {
+        const nk = normalizeString(k);
+        if (nk && !existingNormMap[nk]) existingNormMap[nk] = k;
+    });
+
+    let dbMutated = false;
+    liveStores.forEach(s => {
+        if (!s) return;
+        const storeName = String(s.nombre || s.tienda || '').trim();
+        if (!storeName) return;
+        const normName = normalizeString(storeName);
+        const liveUser = String(s.usuario !== undefined ? s.usuario : (s.gpv !== undefined ? s.gpv : (s.owner || ''))).trim();
+        const liveCuenta = s.cuenta !== undefined ? String(s.cuenta).trim() : '';
+        const liveRms = s.rms !== undefined ? String(s.rms).trim() : '';
+        const liveMesas = Number(s.Mesa) > 0 ? Number(s.Mesa) : 0;
+
+        let targetKey = APP_CONFIG.imeiDatabase[storeName] ? storeName : existingNormMap[normName];
+        if (!targetKey && liveRms) {
+            const rmsUpper = liveRms.toUpperCase();
+            targetKey = Object.keys(APP_CONFIG.imeiDatabase).find(k => {
+                const arr = APP_CONFIG.imeiDatabase[k];
+                return Array.isArray(arr) && arr[0] && String(arr[0].rms || '').trim().toUpperCase() === rmsUpper;
+            });
+        }
+
+        if (targetKey && Array.isArray(APP_CONFIG.imeiDatabase[targetKey]) && APP_CONFIG.imeiDatabase[targetKey].length > 0) {
+            const list = APP_CONFIG.imeiDatabase[targetKey];
+            if (targetKey !== storeName && !APP_CONFIG.imeiDatabase[storeName]) {
+                APP_CONFIG.imeiDatabase[storeName] = list;
+                delete APP_CONFIG.imeiDatabase[targetKey];
+                existingNormMap[normName] = storeName;
+                targetKey = storeName;
+                dbMutated = true;
+            }
+            list.forEach(d => {
+                if (!d) return;
+                if (d.tienda !== storeName) { d.tienda = storeName; dbMutated = true; }
+                if (d.usuario !== liveUser) { d.usuario = liveUser; dbMutated = true; }
+                if (liveCuenta && d.cuenta !== liveCuenta) { d.cuenta = liveCuenta; dbMutated = true; }
+                if (liveRms && d.rms !== liveRms) { d.rms = liveRms; dbMutated = true; }
+                if (liveMesas > 0 && d.numMesas !== liveMesas) { d.numMesas = liveMesas; dbMutated = true; }
+            });
+        } else {
+            APP_CONFIG.imeiDatabase[storeName] = buildDefaultDevicesForNewStore(s);
+            existingNormMap[normName] = storeName;
+            dbMutated = true;
+        }
+    });
+
+    if (dbMutated && window.REAL_STORES_DATA) {
+        window.REAL_STORES_DATA.imei_db = APP_CONFIG.imeiDatabase;
+    }
+
+    if (opts.refreshUI) {
+        const filterCuenta = document.getElementById('imei-filter-cuenta');
+        const filterUsuario = document.getElementById('imei-filter-usuario');
+        const filterUsuarioContainer = document.getElementById('imei-filter-usuario-container');
+        const isAdmin = isUserAdmin(APP_CONFIG.currentUser);
+        const isAM = isUserAM(APP_CONFIG.currentUser);
+
+        if (filterCuenta) {
+            const prevCuenta = filterCuenta.value || 'all';
+            const cuentas = [...new Set(liveStores.map(t => normalizeAccountName(t.cuenta)))].filter(Boolean).sort();
+            filterCuenta.innerHTML = '<option value="all">Todas las Cuentas</option>';
+            cuentas.forEach(c => {
+                const opt = document.createElement('option');
+                opt.value = c;
+                opt.textContent = c;
+                filterCuenta.appendChild(opt);
+            });
+            filterCuenta.value = (prevCuenta !== 'all' && cuentas.includes(prevCuenta)) ? prevCuenta : 'all';
+        }
+
+        if (filterUsuarioContainer && filterUsuario) {
+            if (isAdmin || isAM) {
+                filterUsuarioContainer.style.display = 'flex';
+                const prevUser = filterUsuario.value || 'all';
+                const users = [...new Set(liveStores.map(t => String(t.usuario || t.gpv || t.owner || '').trim()))]
+                    .filter(Boolean)
+                    .sort((a, b) => a.localeCompare(b, 'es'));
+                filterUsuario.innerHTML = '<option value="all">Todos los GPVs</option>';
+                users.forEach(u => {
+                    const opt = document.createElement('option');
+                    opt.value = u;
+                    opt.textContent = u;
+                    filterUsuario.appendChild(opt);
+                });
+                filterUsuario.value = (prevUser !== 'all' && users.includes(prevUser)) ? prevUser : 'all';
+            } else {
+                filterUsuarioContainer.style.display = 'none';
+            }
+        }
+
+        if (typeof window.updateImeiStoreSelect === 'function') {
+            window.updateImeiStoreSelect(true);
+        }
+
+        const imeisView = document.getElementById('view-imeis');
+        const isImeisVisible = imeisView && !imeisView.classList.contains('hidden');
+        if (isImeisVisible && typeof window.renderStoreImeis === 'function') {
+            window.renderStoreImeis();
+        }
+
+        const tiendasView = document.getElementById('view-tiendas');
+        const isTiendasVisible = tiendasView && !tiendasView.classList.contains('hidden');
+        if (isTiendasVisible && typeof window.renderTiendasView === 'function') {
+            window.renderTiendasView();
+        } else if (typeof window.renderTiendasGrid === 'function' && document.getElementById('tiendas-grid')) {
+            window.renderTiendasGrid();
+        }
+
+        if (typeof window.updateDashboardImeisWidget === 'function') {
+            window.updateDashboardImeisWidget();
+        }
+    }
+
+    return { storeCount: liveStores.length, dbMutated };
+}
+window.syncImeiStoresWithLiveTiendas = syncImeiStoresWithLiveTiendas;
+
+function computeLiveTiendasFingerprint(tiendas) {
+    if (!Array.isArray(tiendas)) return '';
+    return tiendas
+        .map(t => {
+            if (!t) return '';
+            const n = String(t.nombre || t.tienda || '').trim();
+            const c = String(t.cuenta || '').trim();
+            const r = String(t.rms || '').trim();
+            const u = String(t.usuario || t.gpv || t.owner || '').trim();
+            const a = String(t.am || '').trim();
+            const m = String(t.Mesa !== undefined ? t.Mesa : '').trim();
+            const col = String(t.Columna !== undefined ? t.Columna : '').trim();
+            const w = String(t.Wall !== undefined ? t.Wall : '').trim();
+            return `${n}|${c}|${r}|${u}|${a}|${m}|${col}|${w}`;
+        })
+        .sort()
+        .join(';;');
+}
+
+window.applyLiveTiendasUpdate = function(liveTiendas, options = {}) {
+    if (!APP_CONFIG.currentUser || !Array.isArray(liveTiendas)) return false;
+
+    const prevFp = computeLiveTiendasFingerprint(APP_CONFIG.currentUser.tiendas);
+    const prevWasLive = Boolean(APP_CONFIG.currentUser._hasLiveTiendas);
+
+    APP_CONFIG.currentUser.tiendas = liveTiendas;
+    APP_CONFIG.currentUser._hasLiveTiendas = true;
+    ensureAdminStoresHydrated();
+
+    const nextFp = computeLiveTiendasFingerprint(APP_CONFIG.currentUser.tiendas);
+    const changed = !prevWasLive || prevFp !== nextFp || Boolean(options.force);
+
+    window._lastLiveTiendasRefreshAt = Date.now();
+    try {
+        localStorage.setItem('xiaomi_user', JSON.stringify(APP_CONFIG.currentUser));
+    } catch (e) {}
+
+    if (changed) {
+        window.tiendasFiltersInitialized = false;
+    }
+
+    syncImeiStoresWithLiveTiendas({ refreshUI: changed && (options.refreshUI !== false) });
+    return changed;
+};
+
+window.refreshLiveTiendasInBackground = async function(force = false) {
+    if (!APP_CONFIG.currentUser || !APP_CONFIG.sessionToken) return false;
+    if (window._liveTiendasFetchInFlight) return false;
+
+    const now = Date.now();
+    if (!force && window._lastLiveTiendasRefreshAt && (now - window._lastLiveTiendasRefreshAt) < 15000) {
+        return false;
+    }
+
+    window._liveTiendasFetchInFlight = true;
+    window._lastLiveTiendasRefreshAt = now;
+    try {
+        const res = await callApi({ action: 'getLiveTiendas' });
+        if (res && res.success && res.hasLiveTiendas && Array.isArray(res.tiendas)) {
+            return window.applyLiveTiendasUpdate(res.tiendas, { refreshUI: true });
+        }
+    } catch (e) {
+        // Silencioso: no interrumpir la sesión si la red o un backend antiguo no soportan getLiveTiendas
+    } finally {
+        window._liveTiendasFetchInFlight = false;
+    }
+    return false;
+};
 
 // =========================================================================
 // GESTOR ULTRA-OPTIMIZADO DE ALMACENAMIENTO DE IMEIS (DELTA STORAGE V187)
@@ -8447,6 +8748,9 @@ function initLocalImeiDatabase() {
         });
 
         APP_CONFIG.imeiDatabase = baseDb;
+        if (APP_CONFIG.currentUser && typeof syncImeiStoresWithLiveTiendas === 'function') {
+            syncImeiStoresWithLiveTiendas({ refreshUI: false });
+        }
         saveImeiDbLocally();
 
         // Sincronización silenciosa en segundo plano con la nube
@@ -8529,11 +8833,20 @@ function initLocalImeiDatabase() {
     });
 
     APP_CONFIG.imeiDatabase = newDb;
+    if (APP_CONFIG.currentUser && typeof syncImeiStoresWithLiveTiendas === 'function') {
+        syncImeiStoresWithLiveTiendas({ refreshUI: false });
+    }
     saveImeiDbLocally();
 }
 
 window.initImeisView = function() {
     initLocalImeiDatabase();
+    if (typeof syncImeiStoresWithLiveTiendas === 'function') {
+        syncImeiStoresWithLiveTiendas({ refreshUI: false });
+    }
+    if (typeof window.refreshLiveTiendasInBackground === 'function') {
+        window.refreshLiveTiendasInBackground(false);
+    }
     
     const stores = getUserAccessibleStores();
     const filterCuenta = document.getElementById('imei-filter-cuenta');
@@ -8606,6 +8919,7 @@ window.updateImeiStoreSelect = function(preserveSelection = false) {
     
     const selectedCuenta = filterCuenta ? filterCuenta.value : 'all';
     const selectedUsuario = (filterUsuario && filterUsuario.parentElement && filterUsuario.parentElement.style.display !== 'none') ? filterUsuario.value : 'all';
+    const prevSelectedVal = selectTienda.value || '';
     const currentVal = preserveSelection ? (selectTienda.value || (inputTienda ? inputTienda.value : '')) : '';
     
     const stores = getUserAccessibleStores();
@@ -8662,8 +8976,8 @@ window.updateImeiStoreSelect = function(preserveSelection = false) {
         if (clearBtn) clearBtn.style.display = 'block';
     } else {
         selectTienda.value = '';
-        if (inputTienda && !preserveSelection) inputTienda.value = '';
-        if (clearBtn && !preserveSelection) clearBtn.style.display = 'none';
+        if (inputTienda && (!preserveSelection || prevSelectedVal)) inputTienda.value = '';
+        if (clearBtn && (!preserveSelection || prevSelectedVal)) clearBtn.style.display = 'none';
     }
 };
 
@@ -9141,33 +9455,10 @@ window.renderStoreImeis = function() {
     // Obtener los dispositivos de la tienda
     let storeDevices = getStoreImeiDevices(storeName);
     if (!storeDevices || storeDevices.length === 0) {
-        // Si no existen en la BD, crearlos al vuelo para esta tienda
+        // Si no existen en la BD, construirlos al vuelo con el planograma real del clúster
         const allStores = getAllStoresList();
-        const foundStore = allStores.find(s => s.nombre.toLowerCase() === storeName.toLowerCase());
-        const mesaCount = foundStore ? Math.max(1, parseInt(foundStore.Mesa) || 1) : 2;
-        
-        storeDevices = [];
-        for (let m = 1; m <= mesaCount; m++) {
-            for (let p = 1; p <= 6; p++) {
-                const isDummy = p % 2 === 0;
-                storeDevices.push({
-                    id: `dev_${storeName.replace(/[^a-zA-Z0-9]/g, '_')}_m${m}_p${p}`,
-                    tienda: storeName,
-                    cuenta: foundStore ? foundStore.cuenta : 'General',
-                    mesa: `Mesa ${m}`,
-                    posicion: p,
-                    tipologia: isDummy ? 'Dummy' : 'LDU',
-                    modelo: isDummy ? `Redmi Note 15 Blue (Dummy)` : `Xiaomi 14T Pro 5G`,
-                    codigo: isDummy ? `XR100006316` : `XR100004452`,
-                    imei: '',
-                    imeiOriginal: '',
-                    isDummy: isDummy,
-                    motivoCambio: '',
-                    observacionCambio: '',
-                    fechaModificacion: ''
-                });
-            }
-        }
+        const foundStore = allStores.find(s => String(s.nombre || '').toLowerCase() === storeName.toLowerCase());
+        storeDevices = buildDefaultDevicesForNewStore(foundStore || { nombre: storeName, cuenta: 'General', Mesa: 1 });
         APP_CONFIG.imeiDatabase[storeName] = storeDevices;
         saveImeiDbLocally();
     }
@@ -16330,9 +16621,10 @@ window.rebuildImeiDbFromSheetRecords = function(records, storeMesas) {
     }
     const prevDb = APP_CONFIG.imeiDatabase || {};
 
-    // Mapa canónico de nombres y usuarios asignados desde el maestro / estado previo
+    // Mapa canónico de nombres y usuarios asignados (prioridad hoja viva Tiendas > maestro > estado previo)
     const canonStoreMap = {};
     const storeUserMap = {};
+    const liveStoreUserMap = {};
     const masterStores = (window.REAL_STORES_DATA && Array.isArray(window.REAL_STORES_DATA.stores))
         ? window.REAL_STORES_DATA.stores
         : [];
@@ -16344,6 +16636,21 @@ window.rebuildImeiDbFromSheetRecords = function(records, storeMesas) {
             canonStoreMap[norm] = cleanName;
             if (s.usuario || s.gpv) {
                 storeUserMap[norm] = String(s.usuario || s.gpv).trim();
+            }
+        }
+    });
+    const liveTiendasList = (typeof getUserAccessibleStores === 'function')
+        ? (getUserAccessibleStores() || [])
+        : ((APP_CONFIG.currentUser && Array.isArray(APP_CONFIG.currentUser.tiendas)) ? APP_CONFIG.currentUser.tiendas : []);
+    liveTiendasList.forEach(s => {
+        if (!s) return;
+        const cleanName = String(s.nombre || s.tienda || '').trim();
+        if (!cleanName) return;
+        const norm = normalizeString(cleanName);
+        if (norm) {
+            canonStoreMap[norm] = cleanName;
+            if (s.usuario !== undefined || s.gpv !== undefined || s.owner !== undefined) {
+                liveStoreUserMap[norm] = String(s.usuario !== undefined ? s.usuario : (s.gpv !== undefined ? s.gpv : (s.owner || ''))).trim();
             }
         }
     });
@@ -16402,7 +16709,10 @@ window.rebuildImeiDbFromSheetRecords = function(records, storeMesas) {
             String(rec.estado || '').toLowerCase().includes('dummy') ||
             String(rec.modelo || '').toLowerCase().includes('dummy')
         );
-        const resolvedUser = String(rec.usuario || '').trim() || storeUserMap[normStore] || '';
+        const liveUser = liveStoreUserMap[normStore];
+        const resolvedUser = (liveUser !== undefined)
+            ? liveUser
+            : (String(rec.usuario || '').trim() || storeUserMap[normStore] || '');
         const cleanModelo = String(rec.modelo || '').trim();
         const cleanImei = isDummy ? '' : String(rec.imei || '').trim();
         const mesaCountFromMap = storeMesas ? (Number(storeMesas[rec.tienda]) || Number(storeMesas[storeKey]) || 0) : 0;
@@ -16476,6 +16786,10 @@ window.rebuildImeiDbFromSheetRecords = function(records, storeMesas) {
         window.REAL_STORES_DATA.imei_db = rebuiltDb;
     }
 
+    if (APP_CONFIG.currentUser && typeof syncImeiStoresWithLiveTiendas === 'function') {
+        syncImeiStoresWithLiveTiendas({ refreshUI: false });
+    }
+
     if (storeMesas && typeof storeMesas === 'object') {
         Object.keys(storeMesas).forEach(stName => {
             const cnt = Number(storeMesas[stName]);
@@ -16508,7 +16822,14 @@ window.applyLiveSheetPull = function(res, options = {}) {
         return { handled: false, rebuilt: false, appliedCount: 0 };
     }
 
+    if (res.hasLiveTiendas && Array.isArray(res.tiendas) && typeof window.applyLiveTiendasUpdate === 'function') {
+        window.applyLiveTiendasUpdate(res.tiendas, { refreshUI: false });
+    }
+
     const refreshAllViews = () => {
+        if (typeof syncImeiStoresWithLiveTiendas === 'function') {
+            syncImeiStoresWithLiveTiendas({ refreshUI: true });
+        }
         if (typeof window.renderStoreImeis === 'function') window.renderStoreImeis();
         if (typeof window.updateDashboardImeisWidget === 'function') window.updateDashboardImeisWidget();
         if (typeof window.renderJoaquinTotalsWidget === 'function') window.renderJoaquinTotalsWidget();
@@ -16944,7 +17265,7 @@ window.exportImeiExcel = async function() {
                 return true;
             });
 
-            if (matchingStores.length === 0 && accessibleStores.length === 0) {
+            if (matchingStores.length === 0 && accessibleStores.length === 0 && !(APP_CONFIG.currentUser && APP_CONFIG.currentUser._hasLiveTiendas)) {
                 storesToExport = dbKeys.slice().sort();
             } else {
                 const seenKeys = new Set();

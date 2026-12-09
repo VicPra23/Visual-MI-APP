@@ -209,7 +209,7 @@ function doGet(e) {
         result = getUserMessages(ss, e.parameter.email, session);
         break;
       case 'getFeishuImeis':
-        result = handleGetFeishuImeis(ss);
+        result = handleGetFeishuImeis(ss, session);
         break;
       case 'getLdusStockStatus':
         result = handleGetLdusStockStatus(ss);
@@ -217,6 +217,15 @@ function doGet(e) {
       case 'getDevoluciones':
         result = handleGetDevoluciones(ss);
         break;
+      case 'getLiveTiendas': {
+        const liveRes = getLiveStoresForSession(ss, session);
+        result = {
+          success: true,
+          hasLiveTiendas: liveRes.hasSheet,
+          tiendas: liveRes.stores
+        };
+        break;
+      }
       default:
         result = { success: false, message: 'Acción GET no válida' };
     }
@@ -307,7 +316,7 @@ function doPost(e) {
       case 'bulkUpdateFeishuImeis':
         return jsonResponse(handleBulkUpdateFeishuImeis(ss, data, session));
       case 'getFeishuImeis':
-        return jsonResponse(handleGetFeishuImeis(ss));
+        return jsonResponse(handleGetFeishuImeis(ss, session));
       case 'initLdusStockSheet':
         requireAdmin(session);
         return jsonResponse(handleInitLdusStockSheet(ss, data));
@@ -321,6 +330,14 @@ function doPost(e) {
         return jsonResponse(handleRecordDevolucion(ss, data, session));
       case 'getDevoluciones':
         return jsonResponse(handleGetDevoluciones(ss));
+      case 'getLiveTiendas': {
+        const liveRes = getLiveStoresForSession(ss, session);
+        return jsonResponse({
+          success: true,
+          hasLiveTiendas: liveRes.hasSheet,
+          tiendas: liveRes.stores
+        });
+      }
       case 'syncMissingMMStores':
         requireAdmin(session);
         return jsonResponse(syncMissingMMStoresToSheet(ss));
@@ -401,6 +418,82 @@ function getUserList(ss) {
   return data.map(r => ({ email: r[0], nombre: r[0] })).filter(u => u.email);
 }
 
+function getLiveStoresForSession(ss, sessionObj) {
+  const storesSheet = getSheetDefensive(ss, 'Tiendas');
+  if (!storesSheet) {
+    return { hasSheet: false, stores: [], allByKey: {}, headers: [], totalRows: 0, sampleRow: [], isAdmin: false, userRole: '', cleanEmail: '' };
+  }
+
+  const sData = getFastValues(storesSheet);
+  if (!sData || sData.length === 0) {
+    return { hasSheet: true, stores: [], allByKey: {}, headers: [], totalRows: 0, sampleRow: [], isAdmin: false, userRole: '', cleanEmail: '' };
+  }
+
+  const headers = sData.shift() || [];
+  const isAdmin = isAdminSession(sessionObj);
+  const userRole = String((sessionObj && sessionObj.rol) || '').trim().toUpperCase();
+  const isAM = !isAdmin && (userRole === 'AM' || userRole.indexOf('MANAGER') !== -1);
+  const cleanEmail = normalizeAuthStr((sessionObj && sessionObj.email) || '');
+
+  const allByKey = {};
+  const stores = [];
+
+  sData.forEach(r => {
+    const storeName = String(r[2] || '').trim();
+    if (!storeName) return;
+
+    const ownerStr = String(r[3] || '').trim() || String(r[4] || '').trim();
+    const storeObj = {
+      nombre: storeName,
+      cuenta: r[1] || '',
+      rms: r[0] || '',
+      usuario: ownerStr,
+      gpv: ownerStr,
+      am: r[12] || '',
+      owner: ownerStr
+    };
+
+    headers.forEach((header, index) => {
+      const hName = String(header || '').trim();
+      if (hName && hName !== 'nombre') {
+        storeObj[hName] = r[index];
+      }
+    });
+
+    const normName = normalizeAuthStr(storeName);
+    const normRms = String(storeObj.rms || '').trim().toUpperCase();
+    if (normName && !allByKey[normName]) allByKey[normName] = storeObj;
+    if (normRms && !allByKey[normRms]) allByKey[normRms] = storeObj;
+
+    let allowed = false;
+    if (isAdmin) {
+      allowed = true;
+    } else if (isAM) {
+      const storeAM = normalizeAuthStr(r[12]);
+      allowed = Boolean(storeAM && cleanEmail && (storeAM === cleanEmail || storeAM.indexOf(cleanEmail) !== -1 || cleanEmail.indexOf(storeAM) !== -1));
+    } else {
+      const storeUser = normalizeAuthStr(r[3] || r[4]);
+      allowed = Boolean(storeUser && cleanEmail && (storeUser === cleanEmail || storeUser.indexOf(cleanEmail) !== -1 || cleanEmail.indexOf(storeUser) !== -1));
+    }
+
+    if (allowed) {
+      stores.push(storeObj);
+    }
+  });
+
+  return {
+    hasSheet: true,
+    stores: stores,
+    allByKey: allByKey,
+    headers: headers,
+    totalRows: sData.length,
+    sampleRow: sData[0] || [],
+    isAdmin: isAdmin,
+    userRole: userRole,
+    cleanEmail: cleanEmail
+  };
+}
+
 function handleLogin(ss, email, password) {
   const sheet = getSheetDefensive(ss, 'Usuarios');
   if (!sheet) return { success: false, message: 'Error: Hoja Usuarios no encontrada' };
@@ -411,56 +504,15 @@ function handleLogin(ss, email, password) {
   // r[0]: Usuario, r[1]: Password, r[2]: Rol
   const user = data.find(r => String(r[0]).trim().toLowerCase() === String(email).trim().toLowerCase() && String(r[1]).trim() === String(password).trim());
   if (user) {
-    const storesSheet = getSheetDefensive(ss, 'Tiendas');
-    let userStores = [];
-    let debugInfo = {};
-    if (storesSheet) {
-      const sData = getFastValues(storesSheet);
-      const headers = sData.shift();
-      const userRole = String(user[2] || '').trim().toUpperCase();
-      const userName = String(user[0] || '').trim().toUpperCase();
-      const isAdmin = userRole === 'ADMIN' || userRole === 'ADMINISTRADOR' || userRole.indexOf('ADMIN') !== -1 || userRole.indexOf('COORDINAD') !== -1 || userRole.indexOf('SUPER') !== -1 || userRole.indexOf('DIRECC') !== -1 || userRole.indexOf('GESTION') !== -1 || userRole.indexOf('JEFE') !== -1 || userName.indexOf('ALICIA') !== -1 || userName.indexOf('MURUZABAL') !== -1;
-      const isAM = !isAdmin && (userRole === 'AM' || userRole.indexOf('MANAGER') !== -1);
-      const cleanEmail = String(email || '').trim().toLowerCase();
-      
-      userStores = sData.filter(r => {
-        const storeUser = String(r[3] || '').trim().toLowerCase(); // Columna D (Índice 3) es USUARIO
-        const storeAM = String(r[12] || '').trim().toLowerCase(); // Columna M (Índice 12) es AM
-        if (isAdmin) {
-            return true; // Devolver todas las tiendas para el Admin, pero con la info del usuario incluida
-        }
-        if (isAM) {
-            return storeAM === cleanEmail || (cleanEmail && (storeAM.indexOf(cleanEmail) !== -1 || cleanEmail.indexOf(storeAM) !== -1));
-        }
-        return storeUser === cleanEmail || (cleanEmail && (storeUser.indexOf(cleanEmail) !== -1 || cleanEmail.indexOf(storeUser) !== -1));
-      }).map(r => {
-        const storeObj = {
-          nombre: r[2],  // Columna C (índice 2) es Tienda (Nombre)
-          cuenta: r[1],  // Columna B (índice 1) es Cuenta
-          rms: r[0] || '', // Columna A (índice 0) es Codigo RMS
-          usuario: r[3] || '', // Columna D (índice 3) es Usuario asignado
-          gpv: r[3] || '',
-          am: r[12] || '',
-          owner: String(r[3] || '').trim() || String(r[4] || '').trim()
-        };
-        // Mapear el resto de cabeceras dinámicamente (Mesa, Columna, Wall, etc.)
-        headers.forEach((header, index) => {
-          if (header && String(header).trim() !== '') {
-            storeObj[String(header).trim()] = r[index];
-          }
-        });
-        return storeObj;
-      });
-      
-      debugInfo = {
-        isAdmin: isAdmin,
-        userRole: userRole,
-        cleanEmail: cleanEmail,
-        totalStoresInSheet: sData.length,
-        headers: headers,
-        sampleRow: sData[0] || []
-      };
-    }
+    const liveStoresRes = getLiveStoresForSession(ss, { email: user[0], rol: user[2] });
+    const debugInfo = liveStoresRes.hasSheet ? {
+      isAdmin: liveStoresRes.isAdmin,
+      userRole: liveStoresRes.userRole,
+      cleanEmail: liveStoresRes.cleanEmail,
+      totalStoresInSheet: liveStoresRes.totalRows,
+      headers: liveStoresRes.headers,
+      sampleRow: liveStoresRes.sampleRow
+    } : {};
     
     return { 
       success: true, 
@@ -468,7 +520,8 @@ function handleLogin(ss, email, password) {
         nombre: user[0], 
         email: user[0], 
         rol: user[2],
-        tiendas: userStores
+        tiendas: liveStoresRes.stores,
+        _hasLiveTiendas: liveStoresRes.hasSheet
       },
       debug: debugInfo
     };
@@ -782,12 +835,16 @@ function getDashboardData(ss, sessionOrRol) {
     return dateB - dateA;
   });
 
+  const liveStoresRes = getLiveStoresForSession(ss, sessionObj);
+
   return {
     totalReports: allReports.length + incidentStats.total,
     pendingReports: openTotal + pendingTotal + incidentStats.abiertos + incidentStats.pendientes,
     recentReports: combined,
     incidentStats: incidentStats,
-    launchStats: launchStats
+    launchStats: launchStats,
+    tiendas: liveStoresRes.stores,
+    hasLiveTiendas: liveStoresRes.hasSheet
   };
 }
 
@@ -2801,8 +2858,10 @@ function handleBulkUpdateFeishuImeis(ss, data, session) {
   }
 }
 
-function handleGetFeishuImeis(ss) {
+function handleGetFeishuImeis(ss, session) {
   try {
+    const liveStoresRes = getLiveStoresForSession(ss, session || { rol: 'ADMIN', email: '' });
+    const liveByKey = liveStoresRes.allByKey || {};
     const sheet = getLdusStockSheet(ss);
     if (sheet && sheet.getLastRow() >= 2) {
       const data = getFastValues(sheet);
@@ -2811,9 +2870,17 @@ function handleGetFeishuImeis(ss) {
       for (let i = 1; i < data.length; i++) {
         const row = data[i];
         const storeName = String(row[2] || '').trim();
-        const numMesas = Number(row[3]) || 0;
-        if (storeName && numMesas > 0) {
-          storeMesas[storeName] = numMesas;
+        const rawRms = String(row[1] || '').trim().toUpperCase();
+        const normName = normalizeAuthStr(storeName);
+        const liveStore = (normName && liveByKey[normName]) || (rawRms && liveByKey[rawRms]) || null;
+
+        let numMesas = Number(row[3]) || 0;
+        if (numMesas <= 0 && liveStore && Number(liveStore.Mesa) > 0) {
+          numMesas = Number(liveStore.Mesa);
+        }
+        const resolvedStoreName = liveStore ? liveStore.nombre : storeName;
+        if (resolvedStoreName && numMesas > 0) {
+          storeMesas[resolvedStoreName] = numMesas;
         }
         const modelo = String(row[5] || '').trim();
         const imei = String(row[6] || '').trim();
@@ -2825,9 +2892,9 @@ function handleGetFeishuImeis(ss) {
         if (modelo || imei || tipoAccion || observacion || isDummy) {
           records.push({
             excelRow: i + 1,
-            cuenta: row[0] || '',
-            rms: row[1] || '',
-            tienda: storeName,
+            cuenta: (liveStore && liveStore.cuenta) || row[0] || '',
+            rms: (liveStore && liveStore.rms) || row[1] || '',
+            tienda: resolvedStoreName,
             numMesas: numMesas,
             mesa: row[4] || '',
             modelo: modelo,
@@ -2836,7 +2903,7 @@ function handleGetFeishuImeis(ss) {
             isDummy: isDummy,
             observacionCambio: observacion,
             tipoAccion: tipoAccion,
-            usuario: row[11] || '',
+            usuario: (liveStore && liveStore.usuario) || row[11] || '',
             fechaModificacion: row[12] || ''
           });
         }
@@ -2847,25 +2914,30 @@ function handleGetFeishuImeis(ss) {
         count: records.length,
         totalRowsInSheet: data.length - 1,
         storeMesas: storeMesas,
-        records: records
+        records: records,
+        tiendas: liveStoresRes.stores,
+        hasLiveTiendas: liveStoresRes.hasSheet
       };
     }
 
     // Fallback a Registro_Feishu_IMEIs si la pestaña principal aún no tiene datos
     const auditSheet = getSheetDefensive(ss, 'Registro_Feishu_IMEIs');
     if (!auditSheet) {
-      return { success: true, source: 'none', records: [] };
+      return { success: true, source: 'none', records: [], tiendas: liveStoresRes.stores, hasLiveTiendas: liveStoresRes.hasSheet };
     }
     const data = getFastValues(auditSheet);
-    if (data.length <= 1) return { success: true, source: 'none', records: [] };
+    if (data.length <= 1) return { success: true, source: 'none', records: [], tiendas: liveStoresRes.stores, hasLiveTiendas: liveStoresRes.hasSheet };
     const records = [];
     for (let i = 1; i < data.length; i++) {
+      const rowStore = String(data[i][3] || '').trim();
+      const rowRms = String(data[i][2] || '').trim().toUpperCase();
+      const liveStore = (rowStore && liveByKey[normalizeAuthStr(rowStore)]) || (rowRms && liveByKey[rowRms]) || null;
       records.push({
         excelRow: data[i][16] || null,
         timestamp: data[i][0],
-        cuenta: data[i][1],
-        rms: data[i][2],
-        tienda: data[i][3],
+        cuenta: (liveStore && liveStore.cuenta) || data[i][1],
+        rms: (liveStore && liveStore.rms) || data[i][2],
+        tienda: liveStore ? liveStore.nombre : data[i][3],
         mesa: data[i][4],
         posicion: data[i][5],
         modelo: data[i][6],
@@ -2877,10 +2949,10 @@ function handleGetFeishuImeis(ss) {
         modeloAnterior: data[i][12],
         imeiAnterior: data[i][13],
         observacionCambio: data[i][14],
-        usuario: data[i][15]
+        usuario: (liveStore && liveStore.usuario) || data[i][15]
       });
     }
-    return { success: true, source: 'google_sheets_audit', records: records };
+    return { success: true, source: 'google_sheets_audit', records: records, tiendas: liveStoresRes.stores, hasLiveTiendas: liveStoresRes.hasSheet };
   } catch (err) {
     return { success: false, message: 'Error leyendo Google Sheets: ' + err.toString() };
   }
