@@ -9007,3 +9007,30 @@ textarea {
     justify-content: space-between;
     gap: 10px;
 }
+
+.btn-export-excel-inline {
+    height: 38px;
+    padding: 0 14px;
+    border-radius: 8px;
+    border: none;
+    background: linear-gradient(135deg, #217346 0%, #166534 100%);
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    white-space: nowrap;
+    box-shadow: 0 3px 10px rgba(33, 115, 70, 0.22);
+    transition: transform 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
+}
+.btn-export-excel-inline:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 5px 14px rgba(33, 115, 70, 0.3);
+    opacity: 0.95;
+}
+.btn-export-excel-inline:active {
+    transform: translateY(0);
+}

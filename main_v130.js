@@ -797,6 +797,7 @@ window.renderTiendasView = function() {
             window.updateSelectTiendas();
             renderTiendasGrid();
         });
+        filterTienda.addEventListener('input', renderTiendasGrid);
         filterTienda.addEventListener('change', renderTiendasGrid);
         if (filterUsuario) {
             filterUsuario.addEventListener('change', () => {
@@ -810,55 +811,68 @@ window.renderTiendasView = function() {
     renderTiendasGrid();
 };
 
-window.renderTiendasGrid = function() {
-    const grid = document.getElementById('tiendas-grid');
-    if (!grid) return;
-    
+window.getFilteredTiendasList = function() {
     ensureAdminStoresHydrated();
     const isAdmin = isUserAdmin(APP_CONFIG.currentUser);
     const isAM = isUserAM(APP_CONFIG.currentUser);
-    
-    const fCuenta = document.getElementById('tiendas-filter-cuenta').value;
-    const fTienda = document.getElementById('tiendas-filter-tienda').value.toLowerCase().trim();
+
+    const fCuenta = document.getElementById('tiendas-filter-cuenta')?.value || 'all';
+    const rawFTienda = document.getElementById('tiendas-filter-tienda')?.value || '';
+    const fTiendaNorm = normalizeString(rawFTienda);
     const fUsuario = document.getElementById('tiendas-filter-usuario') ? document.getElementById('tiendas-filter-usuario').value : 'all';
-    
-    let stores = APP_CONFIG.currentUser.tiendas || [];
-    
-    // Aplicar filtros
-    let filtered = stores.filter(t => {
-        let match = true;
-        
-        if (fCuenta !== 'all' && String(t.cuenta || '').trim() !== fCuenta) match = false;
-        
-        if (fTienda !== '') {
-            const tName = String(t.nombre || '').toLowerCase();
-            const tRms = String(t.rms || '').toLowerCase();
-            if (!tName.includes(fTienda) && !tRms.includes(fTienda)) match = false;
+
+    const stores = (APP_CONFIG.currentUser && APP_CONFIG.currentUser.tiendas) || [];
+
+    const filtered = stores.filter(t => {
+        if (fCuenta !== 'all' && normalizeString(t.cuenta || '') !== normalizeString(fCuenta)) return false;
+
+        if (fTiendaNorm !== '') {
+            const tName = normalizeString(t.nombre || t.tienda || '');
+            const tRms = normalizeString(t.rms || t.StoreCode || '');
+            if (!tName.includes(fTiendaNorm) && !tRms.includes(fTiendaNorm)) return false;
         }
-        
-        if (isAdmin && fUsuario !== 'all') {
+
+        if ((isAdmin || isAM) && fUsuario !== 'all') {
             const tOwner = String(t.usuario || t.owner || '').trim();
-            if (tOwner !== fUsuario) match = false;
+            if (normalizeString(tOwner) !== normalizeString(fUsuario)) return false;
         }
-        
+
         // Filtro por Zona AM sincronizado
         if (window.activeStoreGridAMZone && window.activeStoreGridAMZone !== 'all') {
             const z = (typeof window.getStoreAMZone === 'function') ? window.getStoreAMZone(t) : (t.zona || t.region || '');
-            if (normalizeString(z) !== normalizeString(window.activeStoreGridAMZone)) match = false;
+            if (normalizeString(z) !== normalizeString(window.activeStoreGridAMZone)) return false;
         }
-        
-        return match;
+
+        // Igual que las tarjetas visibles: excluir tiendas sin mobiliario
+        const getValNum = (key) => {
+            if (t[key] !== undefined && t[key] !== null) return parseFloat(t[key]) || 0;
+            if (t[key.toLowerCase()] !== undefined && t[key.toLowerCase()] !== null) return parseFloat(t[key.toLowerCase()]) || 0;
+            if (t[key.toUpperCase()] !== undefined && t[key.toUpperCase()] !== null) return parseFloat(t[key.toUpperCase()]) || 0;
+            return 0;
+        };
+        if (getValNum('Mesa') === 0 && getValNum('Columna') === 0 && getValNum('Wall') === 0) return false;
+
+        return true;
     });
-    
+
+    filtered.sort((a, b) => String(a.nombre || '').localeCompare(String(b.nombre || '')));
+    APP_CONFIG.lastFilteredTiendas = filtered;
+    return filtered;
+};
+
+window.renderTiendasGrid = function() {
+    const grid = document.getElementById('tiendas-grid');
+    if (!grid) return;
+
+    const isAdmin = isUserAdmin(APP_CONFIG.currentUser);
+    const filtered = window.getFilteredTiendasList();
+
     grid.innerHTML = '';
-    
+
     if (filtered.length === 0) {
         grid.innerHTML = '<div style="grid-column: 1 / -1; text-align: center; color: #888; padding: 2rem 0;">No se encontraron tiendas con estos filtros.</div>';
         return;
     }
-    
-    // Ordenar alfabéticamente por nombre de tienda
-    filtered.sort((a, b) => String(a.nombre || '').localeCompare(String(b.nombre || '')));
     
     filtered.forEach(t => {
         const getVal = (key) => {
@@ -1043,6 +1057,165 @@ window.clearTiendasFilters = function() {
     
     if (typeof window.renderTiendasGrid === 'function') {
         window.renderTiendasGrid();
+    }
+};
+
+// Exportar las tiendas filtradas del usuario (y sus terminales) a Excel
+window.exportMyStoresExcel = async function() {
+    const stores = typeof window.getFilteredTiendasList === 'function' ? window.getFilteredTiendasList() : [];
+    if (!stores || stores.length === 0) {
+        alert('No hay tiendas para exportar con los filtros actuales.');
+        return;
+    }
+
+    const ok = typeof window._ensureExcelJsLoaded === 'function' ? await window._ensureExcelJsLoaded() : (typeof ExcelJS !== 'undefined');
+    if (!ok || typeof ExcelJS === 'undefined') {
+        alert('La librería de Excel aún se está cargando. Por favor, inténtalo de nuevo en unos segundos.');
+        return;
+    }
+
+    try {
+        const workbook = new ExcelJS.Workbook();
+        workbook.creator = 'Xiaomi Visual APP';
+        workbook.created = new Date();
+
+        const wsStores = workbook.addWorksheet('Mis Tiendas');
+        wsStores.columns = [
+            { header: 'Cuenta', key: 'cuenta', width: 16 },
+            { header: 'Tienda / Centro', key: 'nombre', width: 32 },
+            { header: 'RMS', key: 'rms', width: 14 },
+            { header: 'Zona / Área', key: 'zona', width: 16 },
+            { header: 'Gestor / Usuario', key: 'usuario', width: 22 },
+            { header: 'Mesas', key: 'mesas', width: 9 },
+            { header: 'Top Table', key: 'topTable', width: 24 },
+            { header: 'Columnas', key: 'columnas', width: 10 },
+            { header: 'Lightbox Column', key: 'lightboxColumn', width: 24 },
+            { header: 'Walls', key: 'walls', width: 9 },
+            { header: 'Lightbox Wall', key: 'lightboxWall', width: 24 },
+            { header: 'Cabecera ECI', key: 'cabecera', width: 13 },
+            { header: 'Total Terminales', key: 'totalDevs', width: 16 },
+            { header: 'LDUs con IMEI', key: 'okLdus', width: 15 },
+            { header: 'LDUs Pendientes', key: 'pendingLdus', width: 16 },
+            { header: 'Dummies', key: 'dummies', width: 11 },
+            { header: 'Incidencias Activas', key: 'activeIncidents', width: 18 },
+            { header: 'URL Guía', key: 'urlGuia', width: 35 }
+        ];
+        wsStores.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
+        wsStores.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFF6700' } };
+        wsStores.getRow(1).alignment = { vertical: 'middle', horizontal: 'center' };
+
+        const wsTerms = workbook.addWorksheet('Terminales Tiendas');
+        wsTerms.columns = [
+            { header: 'Tienda', key: 'tienda', width: 30 },
+            { header: 'Cuenta', key: 'cuenta', width: 16 },
+            { header: 'RMS', key: 'rms', width: 14 },
+            { header: 'Mesa', key: 'mesa', width: 12 },
+            { header: 'Posición', key: 'posicion', width: 10 },
+            { header: 'Tipología', key: 'tipologia', width: 12 },
+            { header: 'Modelo', key: 'modelo', width: 32 },
+            { header: 'Código Dispositivo', key: 'codigo', width: 18 },
+            { header: 'IMEI / S/N', key: 'imei', width: 22 },
+            { header: 'Estado', key: 'estado', width: 18 }
+        ];
+        wsTerms.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
+        wsTerms.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF217346' } };
+        wsTerms.getRow(1).alignment = { vertical: 'middle', horizontal: 'center' };
+
+        const reportsList = APP_CONFIG.dashboardReports || [];
+
+        stores.forEach(t => {
+            const nombre = String(t.nombre || t.tienda || '').trim();
+            const rms = String(t.rms || t.StoreCode || '').trim();
+            const normNombre = normalizeString(nombre);
+            const storeDevs = (typeof getStoreImeiDevices === 'function') ? getStoreImeiDevices(nombre) : [];
+            const ldus = storeDevs.filter(d => !d.isDummy);
+            const okLdus = ldus.filter(d => d.imei && String(d.imei).trim() !== '').length;
+            const pendingLdus = ldus.length - okLdus;
+            const dummies = storeDevs.length - ldus.length;
+
+            const activeIncidents = reportsList.filter(r => {
+                const rStore = normalizeString(r.tienda || '');
+                const rCode = String(typeof getReportStoreCode === 'function' ? getReportStoreCode(r) : '').trim();
+                const matchesStore = (rStore && rStore === normNombre) || (rms && rCode && rCode.toLowerCase() === rms.toLowerCase());
+                if (!matchesStore) return false;
+                const est = String(r.estado || '').trim().toLowerCase();
+                return est === 'abierta' || est === 'gestionado';
+            }).length;
+
+            const isCab = (typeof window.isStoreCabeceraEci === 'function') ? window.isStoreCabeceraEci(t) : false;
+            const zone = (typeof window.getStoreAMZone === 'function') ? window.getStoreAMZone(t) : (t.zona || t.region || '');
+
+            wsStores.addRow({
+                cuenta: t.cuenta || '',
+                nombre: nombre,
+                rms: rms,
+                zona: zone,
+                usuario: t.usuario || t.owner || (APP_CONFIG.currentUser ? APP_CONFIG.currentUser.nombre : ''),
+                mesas: parseFloat(t.Mesa || t.mesa) || 0,
+                topTable: t['Top Table'] || t['top table'] || '',
+                columnas: parseFloat(t.Columna || t.columna) || 0,
+                lightboxColumn: t['Lightbox Column'] || t['lightbox column'] || '',
+                walls: parseFloat(t.Wall || t.wall) || 0,
+                lightboxWall: t['Lightbox Wall'] || t['lightbox wall'] || '',
+                cabecera: isCab ? 'Sí' : 'No',
+                totalDevs: storeDevs.length,
+                okLdus: okLdus,
+                pendingLdus: pendingLdus,
+                dummies: dummies,
+                activeIncidents: activeIncidents,
+                urlGuia: t['Url Guia'] || t['url guia'] || ''
+            });
+
+            const sortedDevs = [...storeDevs].sort((a, b) => {
+                const mA = parseInt(String(a.mesa || '').replace(/\D/g, ''), 10) || 0;
+                const mB = parseInt(String(b.mesa || '').replace(/\D/g, ''), 10) || 0;
+                if (mA !== mB) return mA - mB;
+                return (parseInt(a.posicion, 10) || 0) - (parseInt(b.posicion, 10) || 0);
+            });
+
+            sortedDevs.forEach(d => {
+                let estadoTxt = 'Pendiente';
+                if (d.isDummy) estadoTxt = 'Dummy (Sin IMEI)';
+                else if (d.tipoAccion) estadoTxt = d.tipoAccion;
+                else if (d.imei && String(d.imei).trim() !== '') estadoTxt = 'Correcto';
+
+                wsTerms.addRow({
+                    tienda: nombre,
+                    cuenta: t.cuenta || d.cuenta || '',
+                    rms: rms || d.rms || '',
+                    mesa: d.mesa || 'Mesa 1',
+                    posicion: d.posicion || '',
+                    tipologia: d.isDummy ? 'Dummy' : 'LDU',
+                    modelo: typeof window.normalizeDeviceModelName === 'function' ? window.normalizeDeviceModelName(d.modelo) : d.modelo,
+                    codigo: d.codigo || '',
+                    imei: d.isDummy ? 'N/A' : (d.imei || ''),
+                    estado: estadoTxt
+                });
+            });
+        });
+
+        const dateStr = new Date().toISOString().slice(0, 10);
+        const fileName = stores.length === 1
+            ? `Tienda_${String(stores[0].nombre || 'Centro').replace(/[^a-zA-Z0-9_-]+/g, '_')}_${dateStr}.xlsx`
+            : `Mis_Tiendas_${stores.length}_${dateStr}.xlsx`;
+
+        const buffer = await workbook.xlsx.writeBuffer();
+        const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fileName;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+
+        if (typeof window.showToast === 'function') {
+            window.showToast(`📊 Excel descargado con ${stores.length} tienda${stores.length === 1 ? '' : 's'} filtrada${stores.length === 1 ? '' : 's'}.`, 'success');
+        }
+    } catch (err) {
+        console.error('Error exportando Mis Tiendas a Excel:', err);
+        alert('Error al generar el archivo Excel de tiendas: ' + (err.message || err));
     }
 };
 
@@ -2401,35 +2574,49 @@ function getReportEnviar(r) {
 }
 window.getReportEnviar = getReportEnviar;
 
-window.downloadBulkExcel = async function() {
-    const isAdmin = isUserAdmin(APP_CONFIG.currentUser);
-    if (!isAdmin) {
-        alert("No tienes permisos para exportar reportes a Excel.");
+window._ensureExcelJsLoaded = async function() {
+    if (typeof ExcelJS !== 'undefined') return true;
+    if (window._excelJsLoadPromise) return window._excelJsLoadPromise;
+    window._excelJsLoadPromise = new Promise((resolve) => {
+        if (typeof document === 'undefined' || !document.head) {
+            resolve(false);
+            return;
+        }
+        const s = document.createElement('script');
+        s.src = 'https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.3.0/exceljs.min.js';
+        s.async = true;
+        s.onload = () => resolve(typeof ExcelJS !== 'undefined');
+        s.onerror = () => {
+            window._excelJsLoadPromise = null;
+            resolve(false);
+        };
+        document.head.appendChild(s);
+    });
+    return window._excelJsLoadPromise;
+};
+
+window._generateReportsExcelFile = async function(list, filenamePrefix = 'Reportes_Filtrados') {
+    if (!list || list.length === 0) {
+        alert('No hay reportes para exportar con los filtros actuales.');
         return;
     }
 
-    const list = APP_CONFIG.lastFilteredHistorialItems || APP_CONFIG.currentHistorialItems || [];
-    if (list.length === 0) {
-        alert("No hay reportes para exportar.");
+    const ok = await window._ensureExcelJsLoaded();
+    if (!ok || typeof ExcelJS === 'undefined') {
+        alert('La librería de Excel aún se está cargando. Por favor, inténtalo de nuevo en unos segundos.');
         return;
     }
-    
-    // Validar que la librería se ha cargado
-    if (typeof ExcelJS === 'undefined') {
-        alert("La librería de Excel aún se está cargando. Por favor, inténtalo de nuevo en unos segundos.");
-        return;
-    }
-    
+
     let maxPhotos = 0;
     list.forEach(r => {
         const rawFotos = r.fotos || r.photos || '';
-        const urls = rawFotos ? rawFotos.split(/[\n,]+/).map(u => u.trim()).filter(Boolean) : [];
+        const urls = rawFotos ? String(rawFotos).split(/[\n,]+/).map(u => u.trim()).filter(Boolean) : [];
         if (urls.length > maxPhotos) maxPhotos = urls.length;
     });
-    
+
     const workbook = new ExcelJS.Workbook();
     const worksheet = workbook.addWorksheet('Reportes');
-    
+
     const columns = [
         { header: 'ID Reporte', key: 'id', width: 15 },
         { header: 'Fecha', key: 'fecha', width: 20 },
@@ -2448,65 +2635,53 @@ window.downloadBulkExcel = async function() {
         { header: 'Fecha Cierre', key: 'fechaCierre', width: 20 },
         { header: 'Tiempo (días)', key: 'tiempo', width: 15 }
     ];
-    
+
     for (let i = 1; i <= maxPhotos; i++) {
         columns.push({ header: `Foto ${i}`, key: `foto${i}`, width: 15 });
     }
-    
+
     worksheet.columns = columns;
-    
-    // Style headers
+
     worksheet.getRow(1).font = { bold: true };
     worksheet.getRow(1).fill = {
         type: 'pattern',
         pattern: 'solid',
         fgColor: { argb: 'FFF3F3F3' }
     };
-    
+
     list.forEach(r => {
         const est = String(r.estado || '').trim().toLowerCase();
         let displayTiempo = '';
-        let rawTiempo = r.tiempo;
+        const rawTiempo = r.tiempo;
         if (rawTiempo !== undefined && rawTiempo !== null && rawTiempo !== '') {
             displayTiempo = String(rawTiempo).trim();
         }
         const isResolvedTiempo = est === 'solucionado' || est.includes('realizad');
-        
+
         if (displayTiempo !== '') {
             if (displayTiempo === '0' && !isResolvedTiempo) {
-                displayTiempo = ''; 
-            } else {
-                if (!isNaN(displayTiempo)) {
-                    if (parseInt(displayTiempo) < 0) {
-                        displayTiempo = '0 días';
-                    } else {
-                        displayTiempo += ' días';
-                    }
-                }
+                displayTiempo = '';
+            } else if (!isNaN(displayTiempo)) {
+                displayTiempo = parseInt(displayTiempo, 10) < 0 ? '0 días' : (displayTiempo + ' días');
             }
         }
-        
+
         if (displayTiempo === '') {
             const fechaStr = String(r.fecha || '');
-            const reportDate = new Date(fechaStr.replace(/-/g, '/')); 
+            const reportDate = new Date(fechaStr.replace(/-/g, '/'));
             if (!isNaN(reportDate.getTime())) {
-                const diffTime = Math.abs(new Date().getTime() - reportDate.getTime());
-                const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
-                
+                const diffDays = Math.floor(Math.abs(new Date().getTime() - reportDate.getTime()) / (1000 * 60 * 60 * 24));
                 if (isResolvedTiempo) {
                     if (r.fechaCierre) {
                         const closeDate = new Date(String(r.fechaCierre).replace(/-/g, '/'));
-                        if (!isNaN(closeDate.getTime())) {
-                            const diffT = Math.abs(closeDate.getTime() - reportDate.getTime());
-                            displayTiempo = `${Math.floor(diffT / (1000 * 60 * 60 * 24))} días`;
-                        } else {
-                            displayTiempo = '0 días';
-                        }
+                        displayTiempo = !isNaN(closeDate.getTime())
+                            ? `${Math.floor(Math.abs(closeDate.getTime() - reportDate.getTime()) / (1000 * 60 * 60 * 24))} días`
+                            : '0 días';
                     } else {
-                        displayTiempo = '0 días'; 
+                        displayTiempo = '0 días';
                     }
                 } else {
-                    displayTiempo = `${diffDays} días`; 
+                    displayTiempo = `${diffDays} días`;
                 }
             } else {
                 displayTiempo = '0 días';
@@ -2524,8 +2699,8 @@ window.downloadBulkExcel = async function() {
             ? r.dispositivos.map(d => d.modelo).filter(Boolean).join(', ')
             : '';
         let tipoDisplay = r.tipo || r.tipologia || r.modelo || '';
-        if (devModels && (!r.tipo || r.tipo.includes('>'))) {
-            if (!tipoDisplay.toLowerCase().includes(devModels.toLowerCase())) {
+        if (devModels && (!r.tipo || String(r.tipo).includes('>'))) {
+            if (!String(tipoDisplay).toLowerCase().includes(devModels.toLowerCase())) {
                 tipoDisplay = `${tipoDisplay} (${devModels})`;
             }
         }
@@ -2548,9 +2723,9 @@ window.downloadBulkExcel = async function() {
             fechaCierre: r.fechaCierre || '',
             tiempo: displayTiempo
         };
-        
+
         const row = worksheet.addRow(rowData);
-        
+
         const stateCell = row.getCell('estado');
         stateCell.font = { bold: true };
         if (est.includes('abiert')) {
@@ -2563,15 +2738,15 @@ window.downloadBulkExcel = async function() {
             stateCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE6F4EA' } };
             stateCell.font = { color: { argb: 'FF1E8E3E' }, bold: true };
         }
-        
+
         const cantCell = row.getCell('cantidad');
         if (cantCell) cantCell.alignment = { horizontal: 'center', vertical: 'middle' };
         const centerCodeCell = row.getCell('codigoCentro');
         if (centerCodeCell) centerCodeCell.alignment = { horizontal: 'center', vertical: 'middle' };
-        
+
         const rawFotos = r.fotos || r.photos || '';
-        const urls = rawFotos ? rawFotos.split(/[\n,]+/).map(u => u.trim()).filter(Boolean) : [];
-        
+        const urls = rawFotos ? String(rawFotos).split(/[\n,]+/).map(u => u.trim()).filter(Boolean) : [];
+
         urls.forEach((url, i) => {
             const cell = row.getCell(`foto${i + 1}`);
             cell.value = {
@@ -2581,26 +2756,55 @@ window.downloadBulkExcel = async function() {
             };
             cell.font = { color: { argb: 'FF1A73E8' }, underline: true };
         });
-        
+
         row.alignment = { vertical: 'middle', wrapText: true };
     });
-    
+
     try {
         const buffer = await workbook.xlsx.writeBuffer();
         const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
         const url = URL.createObjectURL(blob);
-        
+
         const a = document.createElement('a');
         a.href = url;
-        a.download = 'Reportes_Filtrados_' + new Date().toISOString().slice(0,10) + '.xlsx';
+        a.download = `${filenamePrefix}_${new Date().toISOString().slice(0, 10)}.xlsx`;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
+
+        if (typeof window.showToast === 'function') {
+            window.showToast(`📊 Excel descargado con ${list.length} reporte${list.length === 1 ? '' : 's'}.`, 'success');
+        }
     } catch (err) {
         console.error('Error generando Excel:', err);
         alert('Hubo un error al generar el archivo Excel.');
     }
+};
+
+window.downloadBulkExcel = async function() {
+    const filtersEl = document.getElementById('historial-modal-filters');
+    if (filtersEl && filtersEl.style.display !== 'none' && typeof window.applyModalFilters === 'function') {
+        window.applyModalFilters();
+    }
+    const list = APP_CONFIG.lastFilteredHistorialItems || APP_CONFIG.currentHistorialItems || [];
+    const storeFilter = (document.getElementById('modal-filter-tienda')?.value || '').trim();
+    const prefix = storeFilter
+        ? `Reportes_${storeFilter.replace(/[^a-zA-Z0-9_-]+/g, '_')}`
+        : 'Reportes_Filtrados';
+    await window._generateReportsExcelFile(list, prefix);
+};
+
+window.exportDashboardReportsExcel = async function() {
+    if (typeof window.filterDashboardTable === 'function') {
+        window.filterDashboardTable();
+    }
+    const list = APP_CONFIG.lastFilteredDashboardReports || APP_CONFIG.dashboardReports || [];
+    const storeFilter = (document.getElementById('dash-filter-tienda')?.value || '').trim();
+    const prefix = storeFilter
+        ? `Reportes_${storeFilter.replace(/[^a-zA-Z0-9_-]+/g, '_')}`
+        : 'Historial_Reportes';
+    await window._generateReportsExcelFile(list, prefix);
 };
 
 window.deleteDashboardReport = async function(id) {
@@ -3261,19 +3465,21 @@ window.submitResolution = async function() {
 
 window.filterDashboardTable = function() {
     const selCuenta = document.getElementById('dash-filter-cuenta')?.value || 'all';
-    const selTienda = document.getElementById('dash-filter-tienda')?.value.trim().toLowerCase() || '';
+    const selTiendaNorm = normalizeString(document.getElementById('dash-filter-tienda')?.value || '');
     const selTipo = document.getElementById('dash-filter-tipo')?.value || 'all';
     const selEstado = document.getElementById('dash-filter-estado')?.value || 'all';
     const selUsuario = document.getElementById('dash-filter-usuario')?.value || 'all';
     
-    let reports = APP_CONFIG.dashboardReports || [];
+    const reports = APP_CONFIG.dashboardReports || [];
     
     const isAdmin = isUserAdmin(APP_CONFIG.currentUser);
     const isAM = isUserAM(APP_CONFIG.currentUser);
     
     const filtered = reports.filter(r => {
-        const matchCuenta = selCuenta === 'all' || String(r.cuenta || '').trim() === selCuenta;
-        const matchTienda = selTienda === '' || String(r.tienda || '').trim().toLowerCase().includes(selTienda);
+        const matchCuenta = selCuenta === 'all' || normalizeString(r.cuenta || '') === normalizeString(selCuenta);
+        const rTiendaNorm = normalizeString(r.tienda || '');
+        const rCodeNorm = normalizeString(typeof getReportStoreCode === 'function' ? getReportStoreCode(r) : (r.rms || ''));
+        const matchTienda = selTiendaNorm === '' || rTiendaNorm.includes(selTiendaNorm) || (rCodeNorm !== '' && rCodeNorm.includes(selTiendaNorm));
         
         let matchTipo = true;
         if (selTipo !== 'all') {
@@ -3281,12 +3487,13 @@ window.filterDashboardTable = function() {
             let rTipoFinal = rCat;
             if (String(r.tipo || '').trim().toLowerCase().includes('lanzamiento')) rTipoFinal = 'lanzamiento';
             if (rCat.includes('pantalla')) rTipoFinal = 'pantalla';
+            if (rCat.includes('lona')) rTipoFinal = 'lona';
             matchTipo = rTipoFinal === selTipo;
         }
         
         let matchUsuario = true;
-        if (isAdmin && selUsuario !== 'all') {
-            matchUsuario = String(r.usuario || '').trim() === selUsuario;
+        if ((isAdmin || isAM) && selUsuario !== 'all') {
+            matchUsuario = normalizeString(r.usuario || '') === normalizeString(selUsuario);
         }
         
         let matchEstado = true;
@@ -3335,6 +3542,7 @@ window.filterDashboardTable = function() {
         });
     }
     
+    APP_CONFIG.lastFilteredDashboardReports = filtered;
     renderDashboardTable(filtered);
 };
 
@@ -3542,46 +3750,44 @@ window.applyModalFilters = function() {
     const cuentaVal = document.getElementById('modal-filter-cuenta')?.value || 'all';
     const filterTienda = document.getElementById('modal-filter-tienda');
     
-    // Dynamically rebuild modal-filter-tienda based on selected cuenta AND status
+    // Dynamically rebuild modal-filter-tienda datalist based on selected cuenta AND status (sin borrar escritura parcial)
     if (filterTienda) {
-        const currentTiendaVal = filterTienda.value;
         const filterList = document.getElementById('modal-filter-tienda-list');
         if (filterList) {
             let storesForCuenta = statusFilteredItems;
             if (cuentaVal !== 'all') {
-                storesForCuenta = statusFilteredItems.filter(r => String(r.cuenta || '').trim() === cuentaVal);
+                storesForCuenta = statusFilteredItems.filter(r => normalizeString(r.cuenta || '') === normalizeString(cuentaVal));
             }
             const tiendas = [...new Set(storesForCuenta.map(r => String(r.tienda || '').trim()).filter(Boolean))].sort();
             
             filterList.innerHTML = '';
-            tiendas.forEach(t => filterList.innerHTML += `<option value="${t}"></option>`);
-            
-            if (currentTiendaVal !== '' && !tiendas.includes(currentTiendaVal)) {
-                filterTienda.value = '';
-            }
+            tiendas.forEach(t => filterList.innerHTML += `<option value="${escapeHtml(t)}"></option>`);
         }
     }
     
-    const tiendaVal = filterTienda?.value.trim().toLowerCase() || '';
+    const tiendaValNorm = normalizeString(filterTienda?.value || '');
     const tipoVal = document.getElementById('modal-filter-tipo')?.value || 'all';
     const usuarioVal = document.getElementById('modal-filter-usuario')?.value || 'all';
     const estadoVal = document.getElementById('modal-filter-estado')?.value || 'all';
     
     const isAdmin = isUserAdmin(APP_CONFIG.currentUser);
+    const isAM = isUserAM(APP_CONFIG.currentUser);
 
     const filtered = items.filter(r => {
         // Si no estamos en "Todos" ni en lanzamientos, filtramos duro por estado
         if (!isTodos && !isLanzamientos) {
             const est = String(r.estado || '').trim().toLowerCase();
-            let matchStatus = false;
-            matchStatus = est.includes(targetStatus);
-            if (!matchStatus) return false;
+            if (!est.includes(targetStatus)) return false;
         }
         
         // Filtros desplegables
-        if (cuentaVal !== 'all' && String(r.cuenta || '').trim() !== cuentaVal) return false;
+        if (cuentaVal !== 'all' && normalizeString(r.cuenta || '') !== normalizeString(cuentaVal)) return false;
         
-        if (tiendaVal !== '' && !String(r.tienda || '').trim().toLowerCase().includes(tiendaVal)) return false;
+        if (tiendaValNorm !== '') {
+            const rTiendaNorm = normalizeString(r.tienda || '');
+            const rCodeNorm = normalizeString(typeof getReportStoreCode === 'function' ? getReportStoreCode(r) : (r.rms || ''));
+            if (!rTiendaNorm.includes(tiendaValNorm) && (!rCodeNorm || !rCodeNorm.includes(tiendaValNorm))) return false;
+        }
         
         if (tipoVal !== 'all') {
             const rCat = String(r.categoria || '').trim().toLowerCase();
@@ -3592,9 +3798,8 @@ window.applyModalFilters = function() {
             if (rTipoFinal !== tipoVal) return false;
         }
         
-        if (isAdmin && usuarioVal !== 'all') {
-            const rUsuario = String(r.usuario || '').trim();
-            if (rUsuario !== usuarioVal) return false;
+        if ((isAdmin || isAM) && usuarioVal !== 'all') {
+            if (normalizeString(r.usuario || '') !== normalizeString(usuarioVal)) return false;
         }
         
         if (isTodos && estadoVal !== 'all') {
@@ -3623,14 +3828,14 @@ window.showHistorialModal = function(title, items, isLanzamientos) {
     // Hide filters for general historical views (not the dashboard summary cards)
     if (filtersEl) filtersEl.style.display = 'none';
     
-    // Save current items for local filtering
+    // Save current items for local filtering and export
     APP_CONFIG.currentHistorialItems = items;
+    APP_CONFIG.lastFilteredHistorialItems = items;
     APP_CONFIG.currentHistorialIsLanzamientos = isLanzamientos;
     
-    const isAdmin = isUserAdmin(APP_CONFIG.currentUser);
     const excelBtn = document.getElementById('export-excel-btn');
     if (excelBtn) {
-        excelBtn.style.display = isAdmin ? 'flex' : 'none';
+        excelBtn.style.display = 'flex';
     }
     
     window.renderHistorialRows(items, isLanzamientos);
@@ -6523,7 +6728,7 @@ window.openDashboardModal = function(status, category = null) {
     
     const excelBtn = document.getElementById('export-excel-btn');
     if (excelBtn) {
-        excelBtn.style.display = isAdmin ? 'flex' : 'none';
+        excelBtn.style.display = 'flex';
     }
     
     const filterCuenta = document.getElementById('modal-filter-cuenta');
@@ -16689,9 +16894,77 @@ window.handleImeiExcelUpload = async function(event) {
     reader.readAsArrayBuffer(file);
 };
 
-// Exportación a Excel en formato 'LDYS DUMMY STORE' para sincronización con Feishu
+// Exportación a Excel en formato 'LDYS DUMMY STORE' respetando la tienda seleccionada y los filtros activos
 window.exportImeiExcel = async function() {
     try {
+        const ok = typeof window._ensureExcelJsLoaded === 'function' ? await window._ensureExcelJsLoaded() : (typeof ExcelJS !== 'undefined');
+        if (!ok || typeof ExcelJS === 'undefined') {
+            alert('La librería de Excel aún se está cargando. Por favor, inténtalo de nuevo en unos segundos.');
+            return;
+        }
+
+        const filterTienda = document.getElementById('imei-filter-tienda');
+        const inputTienda = document.getElementById('imei-filter-tienda-input');
+        const filterCuenta = document.getElementById('imei-filter-cuenta')?.value || 'all';
+        const filterUsuario = document.getElementById('imei-filter-usuario')?.value || 'all';
+        const filterTipo = document.getElementById('imei-filter-tipologia')?.value || 'all';
+        const filterSearchNorm = normalizeString(document.getElementById('imei-filter-search')?.value || '');
+
+        let rawSelectedStore = (filterTienda && filterTienda.value ? filterTienda.value.trim() : '') ||
+                               (inputTienda && inputTienda.value ? inputTienda.value.trim() : '');
+
+        const accessibleStores = getUserAccessibleStores();
+        const isAdmin = isUserAdmin(APP_CONFIG.currentUser);
+        const isAM = isUserAM(APP_CONFIG.currentUser);
+        const accessibleNamesNorm = new Set(accessibleStores.map(s => normalizeString(s.nombre || s.tienda || '')));
+        const dbKeys = Object.keys(APP_CONFIG.imeiDatabase || {});
+
+        let storesToExport = [];
+        let resolvedSelectedStore = '';
+
+        if (rawSelectedStore) {
+            const normSel = normalizeString(rawSelectedStore);
+            const canonicalDbKey = dbKeys.find(k => normalizeString(k) === normSel) ||
+                (accessibleStores.find(s => normalizeString(s.nombre || '') === normSel)?.nombre) ||
+                rawSelectedStore;
+
+            if (!isAdmin && !isAM && accessibleNamesNorm.size > 0 && !accessibleNamesNorm.has(normalizeString(canonicalDbKey))) {
+                alert('No tienes permiso para exportar terminales de esta tienda.');
+                return;
+            }
+            resolvedSelectedStore = canonicalDbKey;
+            storesToExport = [canonicalDbKey];
+        } else {
+            let matchingStores = accessibleStores.filter(s => {
+                if (filterCuenta !== 'all' && normalizeString(s.cuenta || '') !== normalizeString(filterCuenta)) return false;
+                if ((isAdmin || isAM) && filterUsuario !== 'all') {
+                    const owner = s.usuario || s.owner || s.gpv || '';
+                    if (normalizeString(owner) !== normalizeString(filterUsuario)) return false;
+                }
+                return true;
+            });
+
+            if (matchingStores.length === 0 && accessibleStores.length === 0) {
+                storesToExport = dbKeys.slice().sort();
+            } else {
+                const seenKeys = new Set();
+                matchingStores.forEach(s => {
+                    const normS = normalizeString(s.nombre || '');
+                    const dbKey = dbKeys.find(k => normalizeString(k) === normS) || s.nombre;
+                    if (dbKey && !seenKeys.has(dbKey)) {
+                        seenKeys.add(dbKey);
+                        storesToExport.push(dbKey);
+                    }
+                });
+                storesToExport.sort();
+            }
+        }
+
+        if (storesToExport.length === 0) {
+            alert('No hay tiendas ni datos de IMEIs disponibles para exportar con estos filtros.');
+            return;
+        }
+
         const workbook = new ExcelJS.Workbook();
         workbook.creator = 'Xiaomi Visual APP';
         workbook.created = new Date();
@@ -16722,29 +16995,43 @@ window.exportImeiExcel = async function() {
             ws.getRow(1).fill = {
                 type: 'pattern',
                 pattern: 'solid',
-                fgColor: { argb: 'FFFF6700' } // Xiaomi Orange
+                fgColor: { argb: 'FFFF6700' }
             };
             ws.getRow(1).alignment = { vertical: 'middle', horizontal: 'center' };
         });
 
-        const accessibleStores = getUserAccessibleStores();
-        const accessibleNames = new Set(accessibleStores.map(s => String(s.nombre || '').trim().toLowerCase()));
-        const storesList = Object.keys(APP_CONFIG.imeiDatabase).filter(name => accessibleNames.size === 0 || accessibleNames.has(name.toLowerCase().trim()));
-        if (storesList.length === 0) {
-            alert("No hay datos de IMEIs para exportar.");
-            return;
-        }
+        let totalExportedRows = 0;
 
-        storesList.sort().forEach(storeName => {
-            const devices = APP_CONFIG.imeiDatabase[storeName] || [];
-            devices.sort((a, b) => {
-                const mesaA = parseInt(a.mesa.replace(/\D/g, '')) || 0;
-                const mesaB = parseInt(b.mesa.replace(/\D/g, '')) || 0;
-                if (mesaA !== mesaB) return mesaA - mesaB;
-                return (parseInt(a.posicion) || 0) - (parseInt(b.posicion) || 0);
+        storesToExport.forEach(storeName => {
+            const rawDevices = (typeof getStoreImeiDevices === 'function' ? getStoreImeiDevices(storeName) : null) ||
+                               (APP_CONFIG.imeiDatabase && APP_CONFIG.imeiDatabase[storeName]) || [];
+
+            const filteredDevs = rawDevices.filter(d => {
+                if (filterTipo === 'LDU' && d.isDummy) return false;
+                if (filterTipo === 'DUMMY' && !d.isDummy) return false;
+                if (filterTipo === 'sin_imei' && (d.isDummy || (d.imei && String(d.imei).trim() !== ''))) return false;
+                if (filterTipo === 'con_imei' && (d.isDummy || !d.imei || String(d.imei).trim() === '')) return false;
+
+                if (filterSearchNorm !== '') {
+                    const mText = normalizeString(d.modelo || '');
+                    const cText = normalizeString(d.codigo || '');
+                    const iText = normalizeString(d.imei || '');
+                    const mesaText = normalizeString(d.mesa || '');
+                    if (!mText.includes(filterSearchNorm) && !cText.includes(filterSearchNorm) && !iText.includes(filterSearchNorm) && !mesaText.includes(filterSearchNorm)) {
+                        return false;
+                    }
+                }
+                return true;
             });
 
-            devices.forEach(d => {
+            filteredDevs.sort((a, b) => {
+                const mesaA = parseInt(String(a.mesa || '').replace(/\D/g, ''), 10) || 0;
+                const mesaB = parseInt(String(b.mesa || '').replace(/\D/g, ''), 10) || 0;
+                if (mesaA !== mesaB) return mesaA - mesaB;
+                return (parseInt(a.posicion, 10) || 0) - (parseInt(b.posicion, 10) || 0);
+            });
+
+            filteredDevs.forEach(d => {
                 let estadoTxt = 'Pendiente';
                 if (d.isDummy) {
                     estadoTxt = 'Dummy (Sin IMEI)';
@@ -16755,13 +17042,13 @@ window.exportImeiExcel = async function() {
                 }
 
                 const rowData = {
-                    tienda: d.tienda,
-                    cuenta: d.cuenta,
+                    tienda: d.tienda || storeName,
+                    cuenta: d.cuenta || '',
                     mesa: d.mesa,
                     posicion: d.posicion,
-                    tipologia: d.tipologia,
+                    tipologia: d.tipologia || (d.isDummy ? 'Dummy' : 'LDU'),
                     modelo: window.normalizeDeviceModelName(d.modelo),
-                    codigo: d.codigo,
+                    codigo: d.codigo || '',
                     imei: d.isDummy ? 'N/A' : (d.imei || ''),
                     estado: estadoTxt,
                     tipo_accion: d.tipoAccion || (d.motivoCambio ? 'Modificado' : ''),
@@ -16770,6 +17057,8 @@ window.exportImeiExcel = async function() {
                     observaciones: d.observacionCambio || '',
                     fecha: d.fechaModificacion || ''
                 };
+
+                totalExportedRows++;
 
                 [worksheet, worksheetLegacy].forEach(ws => {
                     const row = ws.addRow(rowData);
@@ -16795,22 +17084,32 @@ window.exportImeiExcel = async function() {
             });
         });
 
+        if (totalExportedRows === 0) {
+            alert('No hay terminales para exportar con los filtros actuales.');
+            return;
+        }
+
+        const dateStr = new Date().toISOString().slice(0, 10);
+        const fileName = resolvedSelectedStore
+            ? `IMEIs_${resolvedSelectedStore.replace(/[^a-zA-Z0-9_-]+/g, '_')}_${dateStr}.xlsx`
+            : `Control_IMEI_${storesToExport.length}_Tiendas_${dateStr}.xlsx`;
+
         const buffer = await workbook.xlsx.writeBuffer();
         const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `Control_IMEI_LDYS_DUMMY_STORE_${new Date().toISOString().slice(0, 10)}.xlsx`;
+        a.download = fileName;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
 
-        window.showToast("¡Archivo descargado en formato Feishu (LDYS DUMMY STORE) con trazabilidad de acciones!", "success");
-
+        const scopeLabel = resolvedSelectedStore ? resolvedSelectedStore : `${storesToExport.length} tiendas`;
+        window.showToast(`📊 Excel descargado (${scopeLabel} · ${totalExportedRows} terminales).`, 'success');
     } catch (err) {
-        console.error("Error al exportar Excel:", err);
-        alert("Error al generar el archivo Excel de IMEIs.");
+        console.error('Error al exportar Excel:', err);
+        alert('Error al generar el archivo Excel de IMEIs.');
     }
 };
 
