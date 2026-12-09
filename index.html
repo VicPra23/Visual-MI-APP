@@ -13,7 +13,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="logo.png?v=219">
     <script>
     // AUTO-PURGA Y FORZADO DE ACTUALIZACIÓN DE CACHÉ
-    const CURRENT_VERSION = 'v241_sn_watch_band_ocr_scanner';
+    const CURRENT_VERSION = 'v243_fix_ldu_change_dummy_bug';
     window.APP_VERSION = CURRENT_VERSION;
 
     window.forceAppUpdate = async function(isAutomatic = true) {
@@ -107,7 +107,7 @@
         }
     })();
     </script>
-    <link rel="stylesheet" href="style_v128.css?v=241">
+    <link rel="stylesheet" href="style_v128.css?v=243">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@500;600;700;800&display=swap" rel="stylesheet">
@@ -1966,11 +1966,28 @@
                     <label style="font-weight: 700; font-size: 13px; color: var(--mi-orange); display: block; margin-bottom: 6px;">
                         <i class="fas fa-mobile-alt"></i> Nuevo Modelo de Sustitución (Entra en Mesa) <span style="color: red;">*</span>
                     </label>
-                    <select id="modal-action-new-model" class="form-control" style="width: 100%; height: 40px; border-radius: 8px; border: 1px solid #d9d9d9; font-size: 13px; font-weight: 600; padding: 0 10px; background: white;" onchange="window.onNewModelSelected(this.value)">
+                    <div class="model-combobox" id="modal-action-model-combobox">
+                        <div class="model-combobox-input-wrap">
+                            <i class="fas fa-search model-combobox-icon"></i>
+                            <input type="text" id="modal-action-new-model-search" class="form-control model-combobox-input" placeholder="Escribe para buscar modelo o SKU (ej. Note 15, Watch, X18)..." autocomplete="off" onfocus="window.openModelCombobox('action')" oninput="window.filterModelCombobox('action', this.value)">
+                            <button type="button" id="btn-clear-action-model-search" class="model-combobox-clear" onclick="window.clearModelCombobox('action')" title="Limpiar búsqueda" style="display: none;">&times;</button>
+                        </div>
+                        <div id="modal-action-new-model-dropdown" class="model-combobox-dropdown hidden"></div>
+                    </div>
+                    <select id="modal-action-new-model" style="display: none;" onchange="window.onNewModelSelected(this.value)">
                         <!-- Inyectado dinámicamente por JS -->
                     </select>
                     <input type="text" id="modal-action-new-model-custom" class="form-control" placeholder="Escribe el nombre del nuevo modelo..." style="display: none; width: 100%; height: 38px; border-radius: 8px; border: 1px solid #ffd591; margin-top: 8px; padding: 0 10px; font-size: 13px;">
                     <small id="modal-action-new-sku-preview" style="color: #888; font-family: monospace; font-size: 11px; margin-top: 4px; display: block;"></small>
+                    <div style="margin-top: 10px;">
+                        <label style="font-weight: 700; font-size: 12px; color: #334155; display: block; margin-bottom: 5px;">
+                            Tipología del Terminal Entrante <span style="color: red;">*</span>
+                        </label>
+                        <select id="modal-action-new-tipologia" class="form-control" onchange="window.onActionNewTipologiaChange(this.value)" style="width: 100%; height: 38px; border-radius: 8px; border: 1px solid #cbd5e1; font-size: 13px; font-weight: 700; padding: 0 10px; background: #fff;">
+                            <option value="LDU">LDU (Operativo con IMEI / S/N)</option>
+                            <option value="Dummy">Dummy (Maqueta sin IMEI)</option>
+                        </select>
+                    </div>
                 </div>
 
                 <!-- Campo para Nuevo IMEI del Terminal -->
@@ -2059,7 +2076,15 @@
 
                 <div style="margin-bottom: 1rem;">
                     <label style="font-weight: 700; font-size: 12px; color: #334155; display: block; margin-bottom: 5px;">Modelo que entra en tienda *</label>
-                    <select id="add-imei-model" class="form-control" onchange="window.onAddImeiModelChange(this.value)" style="width: 100%; height: 40px; border-radius: 8px; border: 1px solid #cbd5e1; font-size: 13px; font-weight: 600; padding: 0 10px; background: #fff;"></select>
+                    <div class="model-combobox" id="add-imei-model-combobox">
+                        <div class="model-combobox-input-wrap">
+                            <i class="fas fa-search model-combobox-icon"></i>
+                            <input type="text" id="add-imei-model-search" class="form-control model-combobox-input" placeholder="Escribe para buscar modelo..." autocomplete="off" onfocus="window.openModelCombobox('add')" oninput="window.filterModelCombobox('add', this.value)">
+                            <button type="button" id="btn-clear-add-model-search" class="model-combobox-clear" onclick="window.clearModelCombobox('add')" title="Limpiar búsqueda" style="display: none;">&times;</button>
+                        </div>
+                        <div id="add-imei-model-dropdown" class="model-combobox-dropdown hidden"></div>
+                    </div>
+                    <select id="add-imei-model" style="display: none;" onchange="window.onAddImeiModelChange(this.value)"></select>
                     <input type="text" id="add-imei-model-custom" class="form-control" placeholder="Escribe el modelo exacto (ej. Xiaomi 18 Pro Max)..." style="display: none; width: 100%; height: 38px; border-radius: 8px; border: 1px solid #fdba74; margin-top: 8px; padding: 0 10px; font-size: 13px;">
                 </div>
 
@@ -2325,6 +2350,6 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.3.0/exceljs.min.js" defer></script>
 
     <!-- Archivos principales de la aplicación (stores_imei_real.js se carga en diferido tras el login) -->
-    <script src="main_v130.js?v=241" defer></script>
+    <script src="main_v130.js?v=243" defer></script>
 </body>
 </html>

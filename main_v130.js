@@ -8060,6 +8060,7 @@ function saveImeiDbLocally() {
                             id: d.id,
                             mesa: d.mesa,
                             posicion: d.posicion,
+                            excelPosicion: d.excelPosicion,
                             modelo: d.modelo,
                             codigo: d.codigo || '',
                             imei: d.imei || '',
@@ -8090,6 +8091,34 @@ function saveImeiDbLocally() {
 }
 window.saveImeiDbLocally = saveImeiDbLocally;
 
+// Invierte en Mesa 1 la pareja consecutiva (Xiaomi Watch S5 45mm <-> Xiaomi 17)
+// conservando `excelPosicion` y `excelRow` intactos para el cruce exacto con Google Sheets / Excel.
+function normalizeMesa1Watch17Swap(devicesList) {
+    if (!Array.isArray(devicesList) || devicesList.length < 2) return devicesList;
+    const isMesa1 = (d) => !d || !d.mesa || /^mesa\s*1$/i.test(String(d.mesa).trim());
+    const isWatchS5_45 = (m) => /^xiaomi\s+watch\s+s5\s+45\s*mm$/i.test(String(m || '').trim().replace(/\s+/g, ' '));
+    const isXiaomi17 = (m) => /^xiaomi\s+17(?:\s+(?:black|white|green|purple|blue|silver|gold))?$/i.test(String(m || '').trim().replace(/\s+/g, ' '));
+
+    const mesa1Items = devicesList
+        .filter(isMesa1)
+        .sort((a, b) => (parseInt(a.posicion, 10) || 0) - (parseInt(b.posicion, 10) || 0));
+
+    for (let i = 0; i < mesa1Items.length - 1; i++) {
+        const a = mesa1Items[i];
+        const b = mesa1Items[i + 1];
+        if (isWatchS5_45(a.modelo) && isXiaomi17(b.modelo)) {
+            if (a.excelPosicion === undefined) a.excelPosicion = a.posicion;
+            if (b.excelPosicion === undefined) b.excelPosicion = b.posicion;
+            const tmpPos = a.posicion;
+            a.posicion = b.posicion;
+            b.posicion = tmpPos;
+            break;
+        }
+    }
+    return devicesList;
+}
+window.normalizeMesa1Watch17Swap = normalizeMesa1Watch17Swap;
+
 // Inicialización de la base de datos de IMEIs local
 function initLocalImeiDatabase() {
     // Si window.REAL_STORES_DATA existe, priorizar la base de datos real extraída de Feishu
@@ -8114,7 +8143,8 @@ function initLocalImeiDatabase() {
                                 savedList.forEach(savedDev => {
                                     const targetDev = baseDb[targetKey].find(d =>
                                         d.id === savedDev.id ||
-                                        (d.mesa === savedDev.mesa && d.posicion === savedDev.posicion)
+                                        (d.mesa === savedDev.mesa && savedDev.modelo && normalizeString(d.modelo) === normalizeString(savedDev.modelo)) ||
+                                        (d.mesa === savedDev.mesa && (d.excelPosicion || d.posicion) === (savedDev.excelPosicion || savedDev.posicion))
                                     );
                                     if (targetDev) {
                                         if (savedDev.modelo) targetDev.modelo = savedDev.modelo;
@@ -8171,7 +8201,8 @@ function initLocalImeiDatabase() {
                                     savedList.forEach(savedDev => {
                                         const targetDev = baseDb[targetKey].find(d =>
                                             d.id === savedDev.id ||
-                                            (d.mesa === savedDev.mesa && d.posicion === savedDev.posicion)
+                                            (d.mesa === savedDev.mesa && savedDev.modelo && normalizeString(d.modelo) === normalizeString(savedDev.modelo)) ||
+                                            (d.mesa === savedDev.mesa && (d.excelPosicion || d.posicion) === (savedDev.excelPosicion || savedDev.posicion))
                                         );
                                         if (targetDev) {
                                             if (savedDev.modelo) targetDev.modelo = savedDev.modelo;
@@ -8199,13 +8230,14 @@ function initLocalImeiDatabase() {
             console.warn('Error reading local IMEI db:', e);
         }
 
-        // Asegurar nombres canónicos unificados sin variaciones de mayúsculas/minúsculas
+        // Asegurar nombres canónicos unificados e inversión visual Watch S5 45mm <-> Xiaomi 17 en Mesa 1
         Object.values(baseDb).forEach(devices => {
             if (Array.isArray(devices)) {
                 devices.forEach(d => {
                     if (d.modelo) d.modelo = window.normalizeDeviceModelName(d.modelo);
                     if (d.modeloAnterior) d.modeloAnterior = window.normalizeDeviceModelName(d.modeloAnterior);
                 });
+                normalizeMesa1Watch17Swap(devices);
             }
         });
 
@@ -9025,8 +9057,8 @@ window.renderStoreImeis = function() {
 
         let rowsHtml = `
             <div class="imei-table-content">
-                <!-- Cabecera de columnas -->
-                <div style="display: grid; grid-template-columns: 75px 95px 1fr 310px 115px 90px; gap: 12px; padding: 8px 12px; font-size: 11px; font-weight: 700; color: #888; text-transform: uppercase; border-bottom: 2px solid #eee;">
+                <!-- Cabecera de columnas (escritorio) -->
+                <div class="imei-grid-header">
                     <div>Posición</div>
                     <div>Tipología</div>
                     <div>Dispositivo / Modelo</div>
@@ -9048,7 +9080,7 @@ window.renderStoreImeis = function() {
             if (isDummy) {
                 // Las dummies no tienen IMEI
                 imeiFieldHtml = `
-                    <div style="display: flex; gap: 6px; align-items: center; width: 100%;">
+                    <div class="imei-input-row-wrap">
                         <div class="dummy-lock-badge" style="flex: 1;" title="Las unidades Dummy son maquetas sin componentes electrónicos ni IMEI">
                             <i class="fas fa-ban" style="color: #999;"></i> Sin IMEI (Dummy)
                         </div>
@@ -9063,12 +9095,12 @@ window.renderStoreImeis = function() {
                 const safeModelJs = escapeHtml(escapeJsString(dev.modelo || ''));
                 const scanMode = (typeof window.isSerialOnlyModel === 'function' && window.isSerialOnlyModel(dev.modelo)) ? 'sn' : 'imei';
                 imeiFieldHtml = `
-                    <div style="display: flex; gap: 6px; align-items: center; width: 100%;">
+                    <div class="imei-input-row-wrap">
                         <input type="text" 
                             id="input-imei-${safeDevIdAttr}"
                             class="imei-input-control ${isModified ? 'is-modified' : ''}" 
                             value="${safeVal}" 
-                            placeholder="Introduce IMEI..." 
+                            placeholder="${scanMode === 'sn' ? 'S/N...' : 'Introduce IMEI...'}" 
                             maxlength="25"
                             data-id="${safeDevIdAttr}"
                             data-store="${safeStoreAttr}"
@@ -9080,7 +9112,7 @@ window.renderStoreImeis = function() {
                         <button type="button" 
                             class="btn-row-scan" 
                             onclick="window.openImeiScanner({ targetInputId: 'input-imei-${safeDevIdJs}', storeName: '${safeStoreJs}', devId: '${safeDevIdJs}', title: 'Escanear · ${safeModelJs}', mode: '${scanMode}', canAutoSave: true })" 
-                            title="Escanear código de barras o cámara (IMEI)">
+                            title="Escanear código de barras o cámara (${scanMode === 'sn' ? 'S/N' : 'IMEI'})">
                             <i class="fas fa-barcode"></i>
                         </button>
                         <button type="button" 
@@ -9131,15 +9163,15 @@ window.renderStoreImeis = function() {
 
             rowsHtml += `
                 <div class="imei-grid-row" id="row-${escapeHtml(dev.id)}">
-                    <div style="font-weight: 700; color: #555;">Pos. ${escapeHtml(dev.posicion)}</div>
-                    <div>${tipTag}</div>
-                    <div style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
-                        <strong style="color: #222;">${escapeHtml(dev.modelo)}</strong>
-                        ${dev.codigo ? `<br><small style="color: #888; font-family: monospace;">${escapeHtml(dev.codigo)}</small>` : ''}
+                    <div class="imei-col-pos">Pos. ${escapeHtml(dev.posicion)}</div>
+                    <div class="imei-col-tip">${tipTag}</div>
+                    <div class="imei-col-model">
+                        <strong class="imei-model-name">${escapeHtml(dev.modelo)}</strong>
+                        ${dev.codigo ? `<span class="imei-model-sku">${escapeHtml(dev.codigo)}</span>` : ''}
                     </div>
-                    <div>${imeiFieldHtml}</div>
-                    <div class="imei-status-col">${statusBadge}</div>
-                    <div class="imei-action-col" style="text-align: center;">${actionBtnHtml}</div>
+                    <div class="imei-col-input">${imeiFieldHtml}</div>
+                    <div class="imei-col-status imei-status-col">${statusBadge}</div>
+                    <div class="imei-col-action imei-action-col">${actionBtnHtml}</div>
                 </div>
             `;
         });
@@ -9173,6 +9205,7 @@ window.selectActionType = function(actionType) {
 
     const groupModel = document.getElementById('group-new-model');
     const newModelSelect = document.getElementById('modal-action-new-model');
+    const newModelSearch = document.getElementById('modal-action-new-model-search');
     const imeiInput = document.getElementById('modal-action-new-imei');
     const imeiStar = document.getElementById('modal-action-imei-req-star');
     const dev = window.currentActionDeviceContext ? window.currentActionDeviceContext.device : null;
@@ -9181,6 +9214,7 @@ window.selectActionType = function(actionType) {
     if (actionType === 'devolucion') {
         if (groupModel) groupModel.style.display = 'none';
         if (newModelSelect) newModelSelect.required = false;
+        if (newModelSearch) newModelSearch.required = false;
         if (imeiInput) {
             imeiInput.required = false;
             imeiInput.placeholder = 'No necesario (el terminal se retira a DEVOLUCIONES)...';
@@ -9199,7 +9233,8 @@ window.selectActionType = function(actionType) {
         }
         if (actionType === 'cambio') {
             if (groupModel) groupModel.style.display = 'block';
-            if (newModelSelect) newModelSelect.required = true;
+            if (newModelSelect) newModelSelect.required = false;
+            if (newModelSearch) newModelSearch.required = true;
             if (imeiInput) {
                 imeiInput.placeholder = dev && dev.isDummy ? 'Introduce IMEI si pasa a LDU (opcional si sigue dummy)...' : 'Introduce nuevo IMEI...';
             }
@@ -9207,6 +9242,7 @@ window.selectActionType = function(actionType) {
         } else {
             if (groupModel) groupModel.style.display = 'none';
             if (newModelSelect) newModelSelect.required = false;
+            if (newModelSearch) newModelSearch.required = false;
             if (dev && dev.isDummy) {
                 if (imeiInput) {
                     imeiInput.required = false;
@@ -9219,6 +9255,202 @@ window.selectActionType = function(actionType) {
                 }
                 if (imeiStar) imeiStar.style.display = 'inline';
             }
+        }
+    }
+};
+
+window._modelComboboxData = window._modelComboboxData || { action: [], add: [] };
+window._modelComboboxFiltered = window._modelComboboxFiltered || { action: [], add: [] };
+
+function _getModelComboboxConfig(which) {
+    if (which === 'add') {
+        return {
+            selectId: 'add-imei-model',
+            searchId: 'add-imei-model-search',
+            dropdownId: 'add-imei-model-dropdown',
+            clearId: 'btn-clear-add-model-search',
+            customValue: '__custom__',
+            customInputId: 'add-imei-model-custom',
+            onSelect: (val) => {
+                if (typeof window.onAddImeiModelChange === 'function') window.onAddImeiModelChange(val);
+            }
+        };
+    }
+    return {
+        selectId: 'modal-action-new-model',
+        searchId: 'modal-action-new-model-search',
+        dropdownId: 'modal-action-new-model-dropdown',
+        clearId: 'btn-clear-action-model-search',
+        customValue: 'OTRO',
+        customInputId: 'modal-action-new-model-custom',
+        onSelect: (val) => {
+            if (typeof window.onNewModelSelected === 'function') window.onNewModelSelected(val);
+        }
+    };
+}
+
+function _renderModelComboboxList(which, query = '', showAllWhenEmptyQuery = true) {
+    const cfg = _getModelComboboxConfig(which);
+    const dropdown = document.getElementById(cfg.dropdownId);
+    const sel = document.getElementById(cfg.selectId);
+    if (!dropdown) return;
+
+    const allItems = window._modelComboboxData[which] || [];
+    const currentVal = sel ? sel.value : '';
+    const normQuery = (typeof normalizeString === 'function' ? normalizeString(query) : String(query || '').toLowerCase()).trim();
+    const tokens = normQuery ? normQuery.split(/\s+/).filter(Boolean) : [];
+
+    let matches = allItems;
+    if (tokens.length > 0 && showAllWhenEmptyQuery !== false) {
+        matches = allItems.filter(item => {
+            if (item.value === cfg.customValue) return false;
+            const hay = typeof normalizeString === 'function'
+                ? normalizeString(`${item.label} ${item.sku || ''} ${item.value}`)
+                : `${item.label} ${item.sku || ''} ${item.value}`.toLowerCase();
+            return tokens.every(tok => hay.includes(tok));
+        });
+    } else {
+        matches = allItems.filter(item => item.value !== cfg.customValue);
+    }
+
+    const customItem = allItems.find(it => it.value === cfg.customValue);
+    const finalMatches = matches.slice(0, 80);
+    window._modelComboboxFiltered[which] = finalMatches;
+
+    let html = '';
+    if (finalMatches.length === 0) {
+        html += `<div class="model-combobox-empty">Sin coincidencias para "${escapeHtml(String(query || '').trim())}"</div>`;
+    } else {
+        html += finalMatches.map((item, idx) => {
+            const isSel = currentVal && item.value === currentVal && (!sel || !sel.dataset || !sel.dataset.selectedTipologia || !item.tipologia || sel.dataset.selectedTipologia.toUpperCase() === item.tipologia.toUpperCase());
+            const safeSku = item.sku ? `<span class="model-combobox-sku">${escapeHtml(item.sku)}</span>` : '';
+            const tipIsDummy = String(item.tipologia || '').toUpperCase().includes('DUMMY');
+            const safeTip = item.tipologia ? `<span class="model-combobox-tip ${tipIsDummy ? 'is-dummy' : 'is-ldu'}">${escapeHtml(item.tipologia)}</span>` : '';
+            return `
+                <button type="button" class="model-combobox-item ${isSel ? 'is-selected' : ''}" onmousedown="event.preventDefault(); window.selectModelComboboxItem('${which}', ${idx})" onclick="window.selectModelComboboxItem('${which}', ${idx})">
+                    <span class="model-combobox-name">${escapeHtml(item.label)}</span>
+                    <span class="model-combobox-meta">${safeSku}${safeTip}</span>
+                </button>
+            `;
+        }).join('');
+    }
+
+    if (customItem) {
+        const cleanQ = String(query || '').trim();
+        const safeCustomText = cleanQ ? `Usar "${escapeHtml(cleanQ)}" (modelo manual)` : 'Otro modelo (escribir manualmente)...';
+        html += `
+            <button type="button" class="model-combobox-item is-custom" onmousedown="event.preventDefault(); window.selectModelComboboxCustom('${which}')" onclick="window.selectModelComboboxCustom('${which}')">
+                <span class="model-combobox-name"><i class="fas fa-pen" style="margin-right: 6px; color: var(--mi-orange);"></i>${safeCustomText}</span>
+            </button>
+        `;
+    }
+
+    dropdown.innerHTML = html;
+    dropdown.classList.remove('hidden');
+}
+
+window.openModelCombobox = function(which) {
+    const cfg = _getModelComboboxConfig(which);
+    const searchInp = document.getElementById(cfg.searchId);
+    const clearBtn = document.getElementById(cfg.clearId);
+    const allItems = window._modelComboboxData[which] || [];
+    const sel = document.getElementById(cfg.selectId);
+    const currentItem = sel ? allItems.find(it => it.value === sel.value) : null;
+    const val = searchInp ? searchInp.value : '';
+    if (clearBtn) clearBtn.style.display = val ? 'flex' : 'none';
+    // Si el input muestra exactamente el modelo actualmente seleccionado, abrir con todo el catálogo visible
+    const isShowingSelectedLabel = Boolean(currentItem && val.trim() === currentItem.displayLabel.trim());
+    _renderModelComboboxList(which, isShowingSelectedLabel ? '' : val, true);
+    if (isShowingSelectedLabel && searchInp && typeof searchInp.select === 'function') {
+        try { searchInp.select(); } catch (e) {}
+    }
+};
+
+window.filterModelCombobox = function(which, query) {
+    const cfg = _getModelComboboxConfig(which);
+    const clearBtn = document.getElementById(cfg.clearId);
+    if (clearBtn) clearBtn.style.display = String(query || '').length > 0 ? 'flex' : 'none';
+    _renderModelComboboxList(which, query, true);
+};
+
+window.selectModelComboboxItem = function(which, idx) {
+    const cfg = _getModelComboboxConfig(which);
+    const list = window._modelComboboxFiltered[which] || [];
+    const item = list[idx];
+    if (!item) return;
+
+    const sel = document.getElementById(cfg.selectId);
+    const searchInp = document.getElementById(cfg.searchId);
+    const dropdown = document.getElementById(cfg.dropdownId);
+    const clearBtn = document.getElementById(cfg.clearId);
+
+    if (sel) {
+        sel.value = item.value;
+        if (sel.dataset) {
+            sel.dataset.selectedSku = item.sku || '';
+            sel.dataset.selectedTipologia = item.tipologia || '';
+        }
+    }
+    if (searchInp) searchInp.value = item.displayLabel || item.label;
+    if (clearBtn) clearBtn.style.display = 'flex';
+    if (dropdown) dropdown.classList.add('hidden');
+    cfg.onSelect(item.value);
+};
+
+window.selectModelComboboxCustom = function(which) {
+    const cfg = _getModelComboboxConfig(which);
+    const sel = document.getElementById(cfg.selectId);
+    const searchInp = document.getElementById(cfg.searchId);
+    const dropdown = document.getElementById(cfg.dropdownId);
+    const customInp = document.getElementById(cfg.customInputId);
+    const typedText = searchInp ? searchInp.value.trim() : '';
+
+    if (sel) sel.value = cfg.customValue;
+    if (searchInp) searchInp.value = 'Otro modelo (manual)';
+    if (dropdown) dropdown.classList.add('hidden');
+    cfg.onSelect(cfg.customValue);
+    if (customInp && typedText && typedText !== 'Otro modelo (manual)') {
+        customInp.value = typedText;
+    }
+};
+
+window.clearModelCombobox = function(which) {
+    const cfg = _getModelComboboxConfig(which);
+    const sel = document.getElementById(cfg.selectId);
+    const searchInp = document.getElementById(cfg.searchId);
+    const clearBtn = document.getElementById(cfg.clearId);
+    if (which === 'action' && sel) sel.value = '';
+    if (searchInp) {
+        searchInp.value = '';
+        searchInp.focus();
+    }
+    if (clearBtn) clearBtn.style.display = 'none';
+    _renderModelComboboxList(which, '', true);
+};
+
+if (typeof document !== 'undefined' && !window._modelComboboxDocClickBound) {
+    window._modelComboboxDocClickBound = true;
+    document.addEventListener('click', (e) => {
+        if (!e.target || !e.target.closest('.model-combobox')) {
+            ['modal-action-new-model-dropdown', 'add-imei-model-dropdown'].forEach(id => {
+                const dd = document.getElementById(id);
+                if (dd) dd.classList.add('hidden');
+            });
+        }
+    });
+}
+
+window.onActionNewTipologiaChange = function(tipVal) {
+    const imeiInput = document.getElementById('modal-action-new-imei');
+    const imeiStar = document.getElementById('modal-action-imei-req-star');
+    const isDummy = String(tipVal || '').toUpperCase().includes('DUMMY');
+    if (imeiInput && imeiStar) {
+        if (isDummy) {
+            imeiStar.style.display = 'none';
+            imeiInput.placeholder = 'Opcional (Maqueta dummy sin IMEI)...';
+        } else {
+            imeiStar.style.display = 'inline';
+            imeiInput.placeholder = 'Introduce nuevo IMEI / S/N...';
         }
     }
 };
@@ -9236,32 +9468,41 @@ window.onNewModelSelected = function(modelName) {
         }
     }
 
+    const selectModel = document.getElementById('modal-action-new-model');
+    const selectedSku = (selectModel && selectModel.dataset && selectModel.dataset.selectedSku) || '';
+    const selectedTip = (selectModel && selectModel.dataset && selectModel.dataset.selectedTipologia) || '';
+    const tipSelect = document.getElementById('modal-action-new-tipologia');
+    const ctxDev = window.currentActionDeviceContext ? window.currentActionDeviceContext.device : null;
+
     const catalog = APP_CONFIG.deviceCatalog || [];
-    const catItem = catalog.find(c => String(c.Modelo).toLowerCase().trim() === String(modelName).toLowerCase().trim());
+    const normTarget = String(modelName || '').toLowerCase().trim();
+    const catItem =
+        (selectedSku && catalog.find(c => String(c['Código Dispositivo'] || c.codigo || '').trim() === selectedSku && String(c.Modelo || '').toLowerCase().trim() === normTarget)) ||
+        (selectedTip && catalog.find(c => String(c.Modelo || '').toLowerCase().trim() === normTarget && String(c.Tipología || '').toUpperCase() === selectedTip.toUpperCase())) ||
+        catalog.find(c => String(c.Modelo || '').toLowerCase().trim() === normTarget && String(c.Tipología || '').toUpperCase().includes('LDU')) ||
+        catalog.find(c => String(c.Modelo || '').toLowerCase().trim() === normTarget);
+
     const preview = document.getElementById('modal-action-new-sku-preview');
     if (preview) {
-        if (catItem) {
-            const sku = catItem['Código Dispositivo'] || catItem.codigo || '';
-            preview.textContent = sku ? `Código SKU: ${sku}` : '';
-        } else {
-            preview.textContent = '';
+        const sku = selectedSku || (catItem ? (catItem['Código Dispositivo'] || catItem.codigo || '') : '');
+        preview.textContent = sku ? `Código SKU: ${sku}` : '';
+    }
+
+    // Nunca forzar Dummy sobre una LDU salvo que el nombre del modelo indique explícitamente DUMMY
+    const nameHasDummy = String(modelName || '').toUpperCase().includes('DUMMY');
+    const isCtxDummy = Boolean(ctxDev && ctxDev.isDummy);
+    if (tipSelect) {
+        if (nameHasDummy) {
+            tipSelect.value = 'Dummy';
+        } else if (isCtxDummy && catItem && String(catItem.Tipología || '').toUpperCase().includes('DUMMY')) {
+            tipSelect.value = 'Dummy';
+        } else if (!isCtxDummy) {
+            tipSelect.value = 'LDU';
         }
     }
 
-    // Si el nuevo modelo es dummy, hacer opcional el campo IMEI
-    const imeiInput = document.getElementById('modal-action-new-imei');
-    const imeiStar = document.getElementById('modal-action-imei-req-star');
-    const isDummyModel = (catItem && catItem.Tipología && catItem.Tipología.toUpperCase().includes('DUMMY')) || 
-                         (String(modelName).toUpperCase().includes('DUMMY'));
-    if (imeiInput && imeiStar) {
-        if (isDummyModel) {
-            imeiStar.style.display = 'none';
-            imeiInput.placeholder = 'Opcional (Maqueta dummy sin IMEI)...';
-        } else {
-            imeiStar.style.display = 'inline';
-            imeiInput.placeholder = 'Introduce nuevo IMEI (15 dígitos)...';
-        }
-    }
+    const effectiveTip = tipSelect ? tipSelect.value : ((nameHasDummy || isCtxDummy) ? 'Dummy' : 'LDU');
+    window.onActionNewTipologiaChange(effectiveTip);
 };
 
 window.openImeiActionModalDirect = function(defaultAction = 'cambio') {
@@ -9369,28 +9610,84 @@ window.openImeiActionModal = function(storeName, devId, defaultAction = 'cambio'
         tipBadge.className = dev.isDummy ? 'imei-tag-dummy' : 'imei-tag-ldu';
     }
 
-    // Poblar desplegable de modelos con el catálogo disponible (con X18 prioritario)
+    // Poblar desplegable y buscador escribible filtrando POSM/LONA y priorizando LDU cuando se sustituye LDU
     const selectModel = document.getElementById('modal-action-new-model');
     if (selectModel) {
         selectModel.innerHTML = '';
-        const catalog = APP_CONFIG.deviceCatalog && APP_CONFIG.deviceCatalog.length > 0 ? APP_CONFIG.deviceCatalog : [];
-        
-        // Asegurar X18 al principio
-        const modelsList = [...catalog];
-        if (!modelsList.some(d => String(d.Modelo || '').toUpperCase().includes('X18'))) {
-            modelsList.unshift({
-                Modelo: "X18",
-                'Código Dispositivo': "XR100008818",
-                Tipología: "LDU"
-            });
+        if (selectModel.dataset) {
+            selectModel.dataset.selectedSku = '';
+            selectModel.dataset.selectedTipologia = '';
         }
+        const tipSelect = document.getElementById('modal-action-new-tipologia');
+        if (tipSelect) tipSelect.value = dev.isDummy ? 'Dummy' : 'LDU';
 
+        const rawCatalog = APP_CONFIG.deviceCatalog && APP_CONFIG.deviceCatalog.length > 0 ? APP_CONFIG.deviceCatalog : [];
+        const NON_TERMINAL_RE = /^(LONA|POSM|LLAVE|DESTORNILLADOR|MANDO)$/i;
+        const modelsList = rawCatalog.filter(m => {
+            if (!m || !m.Modelo) return false;
+            const tip = String(m.Tipología || '').trim();
+            return !NON_TERMINAL_RE.test(tip);
+        });
+
+        // Asegurar terminales actuales de mesa disponibles como LDU si no están ya como LDU
+        const mesaModels = [
+            { Modelo: 'Xiaomi 18 Pro Max', 'Código Dispositivo': 'XR100008819', Tipología: 'LDU' },
+            { Modelo: 'Xiaomi 18 Pro', 'Código Dispositivo': 'XR100008818', Tipología: 'LDU' },
+            { Modelo: 'Xiaomi 17T Pro', 'Código Dispositivo': '', Tipología: 'LDU' },
+            { Modelo: 'Xiaomi 17T', 'Código Dispositivo': '', Tipología: 'LDU' },
+            { Modelo: 'Xiaomi 17 Ultra', 'Código Dispositivo': '', Tipología: 'LDU' },
+            { Modelo: 'Xiaomi 17', 'Código Dispositivo': '', Tipología: 'LDU' },
+            { Modelo: 'RN 17 Pro Max 5G', 'Código Dispositivo': '', Tipología: 'LDU' },
+            { Modelo: 'RN 17 Pro 5G', 'Código Dispositivo': '', Tipología: 'LDU' },
+            { Modelo: 'RN 17 5G', 'Código Dispositivo': '', Tipología: 'LDU' },
+            { Modelo: 'REDMI 17 5G', 'Código Dispositivo': '', Tipología: 'LDU' },
+            { Modelo: 'REDMI 17 4G', 'Código Dispositivo': '', Tipología: 'LDU' },
+            { Modelo: 'Xiaomi Pad 8 Pro', 'Código Dispositivo': '', Tipología: 'LDU' },
+            { Modelo: 'Xiaomi Pad 8', 'Código Dispositivo': '', Tipología: 'LDU' },
+            { Modelo: 'REDMI Pad 2 Pro', 'Código Dispositivo': '', Tipología: 'LDU' },
+            { Modelo: 'REDMI Pad 2', 'Código Dispositivo': '', Tipología: 'LDU' },
+            { Modelo: 'Xiaomi Watch S5 46mm', 'Código Dispositivo': '', Tipología: 'LDU' },
+            { Modelo: 'Xiaomi Watch S5 45mm', 'Código Dispositivo': '', Tipología: 'LDU' },
+            { Modelo: 'Xiaomi Watch S5 41mm', 'Código Dispositivo': '', Tipología: 'LDU' },
+            { Modelo: 'Xiaomi Smart Band 11', 'Código Dispositivo': '', Tipología: 'LDU' },
+            { Modelo: 'REDMI Watch 6', 'Código Dispositivo': '', Tipología: 'LDU' },
+            { Modelo: 'REDMI Watch 6 Active', 'Código Dispositivo': '', Tipología: 'LDU' },
+            { Modelo: 'REDMI Watch 6 Lite', 'Código Dispositivo': '', Tipología: 'LDU' },
+            { Modelo: 'Xiaomi Clip', 'Código Dispositivo': '', Tipología: 'LDU' }
+        ];
+        mesaModels.reverse().forEach(mm => {
+            const existsSameLdu = modelsList.some(d =>
+                String(d.Modelo || '').toLowerCase().trim() === mm.Modelo.toLowerCase() &&
+                String(d.Tipología || '').toUpperCase().includes('LDU')
+            );
+            if (!existsSameLdu) {
+                modelsList.unshift(mm);
+            }
+        });
+
+        // Ordenar poniendo primero LDU (si actual es LDU) o Dummy (si actual es Dummy)
+        modelsList.sort((a, b) => {
+            const aDummy = String(a.Tipología || '').toUpperCase().includes('DUMMY') ? 1 : 0;
+            const bDummy = String(b.Tipología || '').toUpperCase().includes('DUMMY') ? 1 : 0;
+            return dev.isDummy ? (bDummy - aDummy) : (aDummy - bDummy);
+        });
+
+        const comboItems = [];
         modelsList.forEach(m => {
+            if (!m || !m.Modelo) return;
             const opt = document.createElement('option');
             opt.value = m.Modelo;
             const sku = m['Código Dispositivo'] || m.codigo || '';
-            opt.textContent = `${m.Modelo}${sku ? ' (' + sku + ')' : ''}`;
+            const displayLabel = `${m.Modelo}${sku ? ' (' + sku + ')' : ''}`;
+            opt.textContent = displayLabel;
             selectModel.appendChild(opt);
+            comboItems.push({
+                value: m.Modelo,
+                label: m.Modelo,
+                displayLabel: displayLabel,
+                sku: sku,
+                tipologia: m.Tipología || ''
+            });
         });
 
         // Opción para otro modelo no catalogado
@@ -9398,9 +9695,31 @@ window.openImeiActionModal = function(storeName, devId, defaultAction = 'cambio'
         optOther.value = 'OTRO';
         optOther.textContent = '✏️ Otro modelo (escribir manualmente)...';
         selectModel.appendChild(optOther);
-        
+        comboItems.push({
+            value: 'OTRO',
+            label: 'Otro modelo (escribir manualmente)...',
+            displayLabel: 'Otro modelo (manual)',
+            sku: '',
+            tipologia: ''
+        });
+
+        window._modelComboboxData.action = comboItems;
+        window._modelComboboxFiltered.action = comboItems.filter(it => it.value !== 'OTRO');
+
+        const searchInp = document.getElementById('modal-action-new-model-search');
+        const clearBtn = document.getElementById('btn-clear-action-model-search');
+        const dropdown = document.getElementById('modal-action-new-model-dropdown');
+        if (dropdown) dropdown.classList.add('hidden');
         if (selectModel.options.length > 0) {
             window.onNewModelSelected(selectModel.value);
+            if (searchInp) {
+                const firstItem = comboItems[0];
+                searchInp.value = firstItem ? firstItem.displayLabel : selectModel.value;
+            }
+            if (clearBtn) clearBtn.style.display = 'flex';
+        } else {
+            if (searchInp) searchInp.value = '';
+            if (clearBtn) clearBtn.style.display = 'none';
         }
     }
 
@@ -9453,7 +9772,7 @@ window.syncDeviceToFeishu = async function(dev, storeName) {
         rms: storeInfo.codigo_tienda || dev.rms || '',
         tienda: targetStore,
         mesa: dev.mesa,
-        posicion: dev.posicion,
+        posicion: dev.excelPosicion || dev.posicion,
         modelo: dev.modelo,
         codigo: dev.codigo || '',
         imei: dev.imei || '',
@@ -9989,10 +10308,30 @@ window.submitImeiAction = async function(event) {
         return;
     }
 
+    const selectedSku = (newModelSelect && newModelSelect.dataset && newModelSelect.dataset.selectedSku) || '';
+    const tipSelect = document.getElementById('modal-action-new-tipologia');
+    const selectedTipVal = tipSelect ? tipSelect.value : (dev.isDummy ? 'Dummy' : 'LDU');
+
     const catalog = APP_CONFIG.deviceCatalog || [];
-    const catItem = catalog.find(c => String(c.Modelo).toLowerCase().trim() === String(newModelName).toLowerCase().trim());
-    const isNewModelDummy = (catItem && catItem.Tipología && catItem.Tipología.toUpperCase().includes('DUMMY')) || 
-                            (String(newModelName).toUpperCase().includes('DUMMY'));
+    const normNew = String(newModelName || '').toLowerCase().trim();
+    const catItem =
+        (selectedSku && catalog.find(c => String(c['Código Dispositivo'] || c.codigo || '').trim() === selectedSku && String(c.Modelo || '').toLowerCase().trim() === normNew)) ||
+        catalog.find(c => String(c.Modelo || '').toLowerCase().trim() === normNew && String(c.Tipología || '').toUpperCase().includes(selectedTipVal.toUpperCase())) ||
+        catalog.find(c => String(c.Modelo || '').toLowerCase().trim() === normNew);
+
+    let isNewModelDummy = false;
+    if (isDevolucionAction) {
+        isNewModelDummy = false;
+    } else if (actionType === 'cambio') {
+        isNewModelDummy = (selectedTipVal === 'Dummy') || String(newModelName || '').toUpperCase().includes('DUMMY');
+        // Si el usuario introduce IMEI/S/N, nunca marcarlo como Dummy
+        if (newImei.length > 0) {
+            isNewModelDummy = false;
+        }
+    } else {
+        // Rotura o Robo: mantener la tipología del terminal sustituido salvo que sea Dummy sin IMEI
+        isNewModelDummy = Boolean(dev.isDummy) && newImei.length === 0;
+    }
 
     // Para unidades LDU (o si pasa a LDU), si es cambio de modelo se exige nuevo IMEI
     if (actionType === 'cambio' && !isNewModelDummy && !newImei) {
@@ -10029,7 +10368,7 @@ window.submitImeiAction = async function(event) {
             storeCode: storeInfo.codigo_tienda || dev.rms || '',
             tienda: storeName,
             mueble: dev.mesa || 'Mesa 1',
-            posicion: dev.posicion || 1,
+            posicion: dev.excelPosicion || dev.posicion || 1,
             dispositivoRetirado: dev.modelo,
             imeiRetirado: retiredImei,
             motivo: isDevolucionAction ? 'Devolución' : (actionType === 'cambio' ? 'Cambio de modelo' : (actionType === 'rotura' ? 'Rotura' : 'Robo')),
@@ -10067,8 +10406,12 @@ window.submitImeiAction = async function(event) {
                 if (catItem) {
                     dev.codigo = catItem['Código Dispositivo'] || catItem.codigo || dev.codigo || '';
                 }
+            } else {
+                dev.isDummy = isNewModelDummy;
+                dev.tipologia = isNewModelDummy ? 'Dummy' : 'LDU';
             }
-            dev.imei = newImei;
+            dev.imei = isNewModelDummy ? '' : newImei;
+            dev.imeiOriginal = dev.imei;
             dev.tipoAccion = actionType === 'cambio' ? 'Cambio de modelo' : (actionType === 'rotura' ? 'Rotura' : 'Robo');
             dev.motivoCambio = motivoStr;
             dev.observacionCambio = observaciones;
@@ -14769,12 +15112,12 @@ window.renderVisualTableMockup = function(clusterId) {
         `;
 
         const sideBackC3M1 = `
-            ${window.renderRetailTray('Bloque 1 · Xiaomi 17 Ultra + Watch S5 45mm', `
+            ${window.renderRetailTray('Bloque 1 · Xiaomi 17 Ultra + Xiaomi 17', `
                 ${window.renderRetailSlot({ model: 'Xiaomi 17 Ultra', badgeColor: 'orange', typeBadge: 'LDU', deviceType: 'phone', color: 'black', specs: 'Xiaomi 17 Ultra Leica' })}
-                ${window.renderRetailSlot({ model: 'Xiaomi Watch S5 45mm', badgeColor: 'orange', typeBadge: 'Wear', deviceType: 'watch', color: 'black', specs: 'Xiaomi Watch S5 45mm' })}
-            `)}
-            ${window.renderRetailTray('Bloque 2 · Xiaomi 17 + Band 10 Pro', `
                 ${window.renderRetailSlot({ model: 'Xiaomi 17', badgeColor: 'orange', typeBadge: 'LDU', deviceType: 'phone', color: 'black', specs: 'Xiaomi 17' })}
+            `)}
+            ${window.renderRetailTray('Bloque 2 · Watch S5 45mm + Band 10 Pro', `
+                ${window.renderRetailSlot({ model: 'Xiaomi Watch S5 45mm', badgeColor: 'orange', typeBadge: 'Wear', deviceType: 'watch', color: 'black', specs: 'Xiaomi Watch S5 45mm' })}
                 ${window.renderRetailSlot({ model: 'Xiaomi Band 10 Pro', badgeColor: 'orange', typeBadge: 'Wear', deviceType: 'watch', color: 'black', specs: 'Xiaomi Smart Band 10 Pro' })}
             `)}
             ${window.renderRetailTray('Bloque 3 · Xiaomi 17T Pro + Smart Band 11', `
@@ -15820,7 +16163,7 @@ window.rebuildImeiDbFromSheetRecords = function(records, storeMesas) {
             const entry = { prev: d, matched: false };
             allPrevItems.push(entry);
             const nMesa = String(d.mesa || 'Mesa 1').toLowerCase().trim();
-            const pPos = Number(d.posicion) || (idx + 1);
+            const pPos = Number(d.excelPosicion || d.posicion) || (idx + 1);
             const slotKey = `${nStore}||${nMesa}||${pPos}`;
             if (!prevBySlot.has(slotKey)) prevBySlot.set(slotKey, []);
             prevBySlot.get(slotKey).push(entry);
@@ -15891,14 +16234,16 @@ window.rebuildImeiDbFromSheetRecords = function(records, storeMesas) {
         totalDevices++;
 
         let prevEntry = null;
-        const slotKey = `${normStore}||${mesaLabel.toLowerCase().trim()}||${pos}`;
-        const slotBucket = prevBySlot.get(slotKey);
-        if (slotBucket) {
-            prevEntry = slotBucket.find(e => !e.matched) || null;
-        }
-        if (!prevEntry && devObj.excelRow) {
+        if (devObj.excelRow) {
             const rowEntry = prevByExcelRow.get(`${normStore}||${Number(devObj.excelRow)}`);
             if (rowEntry && !rowEntry.matched) prevEntry = rowEntry;
+        }
+        if (!prevEntry) {
+            const slotKey = `${normStore}||${mesaLabel.toLowerCase().trim()}||${pos}`;
+            const slotBucket = prevBySlot.get(slotKey);
+            if (slotBucket) {
+                prevEntry = slotBucket.find(e => !e.matched) || null;
+            }
         }
 
         if (!prevEntry) {
@@ -15916,6 +16261,9 @@ window.rebuildImeiDbFromSheetRecords = function(records, storeMesas) {
     });
 
     const removedCount = allPrevItems.filter(x => !x.matched).length;
+    if (typeof window.normalizeMesa1Watch17Swap === 'function') {
+        Object.values(rebuiltDb).forEach(list => window.normalizeMesa1Watch17Swap(list));
+    }
     const totalStores = Object.keys(rebuiltDb).length;
 
     APP_CONFIG.imeiDatabase = rebuiltDb;
@@ -16007,7 +16355,7 @@ window.applyLiveSheetPull = function(res, options = {}) {
                 (String(d.mesa).toLowerCase().trim() === String(rec.mesa).toLowerCase().trim() &&
                  String(d.modelo).toLowerCase().trim() === String(rec.modelo).toLowerCase().trim()) ||
                 (String(d.mesa).toLowerCase().trim() === String(rec.mesa).toLowerCase().trim() &&
-                 String(d.posicion) === String(rec.posicion))
+                 String(d.excelPosicion || d.posicion) === String(rec.posicion))
             );
 
             if (matched) {
@@ -16113,7 +16461,7 @@ window.saveImeiChanges = async function() {
                     rms: storeInfo.codigo_tienda || d.rms || '',
                     tienda: activeStore,
                     mesa: d.mesa,
-                    posicion: d.posicion,
+                    posicion: d.excelPosicion || d.posicion,
                     modelo: d.modelo,
                     codigo: d.codigo || '',
                     imei: d.imei || '',
@@ -16316,6 +16664,9 @@ window.handleImeiExcelUpload = async function(event) {
                 updatedStores.add(rawTienda);
             }
 
+            if (typeof window.normalizeMesa1Watch17Swap === 'function') {
+                Object.values(newDb).forEach(list => window.normalizeMesa1Watch17Swap(list));
+            }
             APP_CONFIG.imeiDatabase = newDb;
             saveImeiDbLocally();
 
@@ -16489,6 +16840,10 @@ function initCampaignPlanograms() {
                         });
                     }
                 });
+                if (cKey === 'cluster3' && Array.isArray(p.cluster3[0]) && typeof window.normalizeMesa1Watch17Swap === 'function') {
+                    window.normalizeMesa1Watch17Swap(p.cluster3[0]);
+                    p.cluster3[0].sort((a, b) => (parseInt(a.posicion, 10) || 0) - (parseInt(b.posicion, 10) || 0));
+                }
             }
         });
     }
@@ -18595,16 +18950,41 @@ window.openAddImeiDeviceModal = function() {
             });
         }
         modelSel.innerHTML = '';
+        const addComboItems = [];
         Array.from(namesSet).forEach(name => {
             const opt = document.createElement('option');
             opt.value = name;
             opt.textContent = name;
             modelSel.appendChild(opt);
+            addComboItems.push({
+                value: name,
+                label: name,
+                displayLabel: name,
+                sku: '',
+                tipologia: ''
+            });
         });
         const optCustom = document.createElement('option');
         optCustom.value = '__custom__';
         optCustom.textContent = '✏️ Otro modelo (escribir manualmente)...';
         modelSel.appendChild(optCustom);
+        addComboItems.push({
+            value: '__custom__',
+            label: 'Otro modelo (escribir manualmente)...',
+            displayLabel: 'Otro modelo (manual)',
+            sku: '',
+            tipologia: ''
+        });
+        if (window._modelComboboxData) {
+            window._modelComboboxData.add = addComboItems;
+            window._modelComboboxFiltered.add = addComboItems.filter(it => it.value !== '__custom__');
+        }
+        const addSearchInp = document.getElementById('add-imei-model-search');
+        const addClearBtn = document.getElementById('btn-clear-add-model-search');
+        const addDropdown = document.getElementById('add-imei-model-dropdown');
+        if (addDropdown) addDropdown.classList.add('hidden');
+        if (addSearchInp) addSearchInp.value = modelSel.value || '';
+        if (addClearBtn) addClearBtn.style.display = (modelSel.value ? 'flex' : 'none');
         window.onAddImeiModelChange(modelSel.value);
     }
 
