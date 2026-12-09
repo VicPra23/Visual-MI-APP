@@ -13,7 +13,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="logo.png?v=219">
     <script>
     // AUTO-PURGA Y FORZADO DE ACTUALIZACIÓN DE CACHÉ
-    const CURRENT_VERSION = 'v240_add_imei_device_and_full_row_swap';
+    const CURRENT_VERSION = 'v241_sn_watch_band_ocr_scanner';
     window.APP_VERSION = CURRENT_VERSION;
 
     window.forceAppUpdate = async function(isAutomatic = true) {
@@ -107,7 +107,7 @@
         }
     })();
     </script>
-    <link rel="stylesheet" href="style_v128.css?v=240">
+    <link rel="stylesheet" href="style_v128.css?v=241">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@500;600;700;800&display=swap" rel="stylesheet">
@@ -1914,7 +1914,7 @@
                     </label>
                     <div style="display: flex; gap: 6px; align-items: center;">
                         <input type="text" id="modal-action-retired-imei" class="form-control" placeholder="Introduce o confirma IMEI retirado (15 dígitos)..." maxlength="25" style="width: 100%; flex: 1; min-width: 0; height: 36px; border-radius: 6px; border: 1px solid #cbd5e1; font-family: monospace; font-size: 13px; padding: 0 10px; background: white;">
-                        <button type="button" class="btn-row-scan" style="height: 36px; padding: 0 11px;" onclick="window.openImeiScanner({ targetInputId: 'modal-action-retired-imei', title: 'Escanear IMEI Retirado', mode: 'imei', canAutoSave: false })" title="Escanear IMEI retirado con cámara">
+                        <button type="button" class="btn-row-scan" style="height: 36px; padding: 0 11px;" onclick="window.scanActionModalImei('retired')" title="Escanear IMEI o S/N retirado con cámara">
                             <i class="fas fa-barcode"></i>
                         </button>
                     </div>
@@ -1980,7 +1980,7 @@
                     </label>
                     <div style="display: flex; gap: 6px; align-items: center;">
                         <input type="text" id="modal-action-new-imei" class="form-control" placeholder="Introduce nuevo IMEI (15 dígitos)..." maxlength="25" style="width: 100%; flex: 1; min-width: 0; height: 42px; border-radius: 8px; border: 1px solid #ccc; font-size: 14px; font-family: monospace; padding: 0 12px; letter-spacing: 0.5px;">
-                        <button type="button" class="btn-row-scan" style="height: 42px; padding: 0 13px;" onclick="window.openImeiScanner({ targetInputId: 'modal-action-new-imei', title: 'Escanear Nuevo IMEI', mode: 'imei', canAutoSave: false })" title="Escanear nuevo IMEI con cámara">
+                        <button type="button" class="btn-row-scan" style="height: 42px; padding: 0 13px;" onclick="window.scanActionModalImei('new')" title="Escanear nuevo IMEI o S/N con cámara">
                             <i class="fas fa-barcode"></i>
                         </button>
                     </div>
@@ -2256,8 +2256,8 @@
                         <i class="fas fa-barcode"></i>
                     </span>
                     <div style="min-width: 0;">
-                        <h3 id="imei-scanner-title" style="margin: 0; font-size: 1.05rem; font-weight: 800; color: #0f172a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Escanear IMEI</h3>
-                        <small style="color: #64748b; font-size: 11px;">Código de barras de caja/trasera o lectura numérica (*#06#)</small>
+                        <h3 id="imei-scanner-title" style="margin: 0; font-size: 1.05rem; font-weight: 800; color: #0f172a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Escanear IMEI / S/N</h3>
+                        <small style="color: #64748b; font-size: 11px;">Barras (IMEI), pantalla de Reloj/Pulsera/Pad (S/N) o *#06#</small>
                     </div>
                 </div>
                 <button type="button" onclick="window.closeImeiScanner()" style="width: 34px; height: 34px; border-radius: 50%; border: 1px solid #e2e8f0; background: #fff; color: #475569; font-size: 18px; line-height: 1; cursor: pointer; flex-shrink: 0;" title="Cerrar escáner">&times;</button>
@@ -2265,10 +2265,13 @@
 
             <div class="imei-scanner-mode-bar">
                 <button type="button" id="btn-scanner-mode-imei" class="imei-scanner-mode-pill active" data-mode="imei" onclick="window.setImeiScannerMode('imei')">
-                    <i class="fas fa-fingerprint"></i> IMEI (15 dígitos)
+                    <i class="fas fa-barcode"></i> IMEI · Barras
+                </button>
+                <button type="button" id="btn-scanner-mode-sn" class="imei-scanner-mode-pill" data-mode="sn" onclick="window.setImeiScannerMode('sn')">
+                    <i class="fas fa-stopwatch"></i> S/N · Reloj/Band
                 </button>
                 <button type="button" id="btn-scanner-mode-any" class="imei-scanner-mode-pill" data-mode="any" onclick="window.setImeiScannerMode('any')">
-                    <i class="fas fa-tag"></i> Libre (S/N · Pad · Watch)
+                    <i class="fas fa-tag"></i> Libre
                 </button>
             </div>
 
@@ -2281,6 +2284,8 @@
                     <span class="reticle-corner bl"></span>
                     <span class="reticle-corner br"></span>
                     <div class="imei-scanner-laser"></div>
+                    <div id="imei-scanner-reticle-hint" class="imei-scanner-reticle-hint" style="display: none;"></div>
+                    <div id="imei-scanner-matched-badge" class="imei-scanner-matched-badge" style="display: none;"></div>
                 </div>
             </div>
 
@@ -2320,6 +2325,6 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.3.0/exceljs.min.js" defer></script>
 
     <!-- Archivos principales de la aplicación (stores_imei_real.js se carga en diferido tras el login) -->
-    <script src="main_v130.js?v=240" defer></script>
+    <script src="main_v130.js?v=241" defer></script>
 </body>
 </html>

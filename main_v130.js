@@ -9061,8 +9061,7 @@ window.renderStoreImeis = function() {
                 const safeDevIdJs = escapeHtml(escapeJsString(dev.id));
                 const safeStoreJs = escapeHtml(escapeJsString(storeName));
                 const safeModelJs = escapeHtml(escapeJsString(dev.modelo || ''));
-                const isNonPhoneModel = /\b(pad|watch|band|buds|clip)\b/i.test(String(dev.modelo || ''));
-                const scanMode = isNonPhoneModel ? 'any' : 'imei';
+                const scanMode = (typeof window.isSerialOnlyModel === 'function' && window.isSerialOnlyModel(dev.modelo)) ? 'sn' : 'imei';
                 imeiFieldHtml = `
                     <div style="display: flex; gap: 6px; align-items: center; width: 100%;">
                         <input type="text" 
@@ -11816,8 +11815,7 @@ window.renderInspectorTerminalMgmt = function(storeName, model, themeClass, type
         </div>
     `;
 
-    const isInspectorNonPhone = /\b(pad|watch|band|buds|clip)\b/i.test(String(activeDev.modelo || model || ''));
-    const inspectorScanMode = isInspectorNonPhone ? 'any' : 'imei';
+    const inspectorScanMode = (typeof window.isSerialOnlyModel === 'function' && window.isSerialOnlyModel(activeDev.modelo || model)) ? 'sn' : 'imei';
     const safeInspectorModelJs = escapeHtml(escapeJsString(activeDev.modelo || model || ''));
 
     // Tarjeta interactiva de IMEI
@@ -11835,7 +11833,7 @@ window.renderInspectorTerminalMgmt = function(storeName, model, themeClass, type
                         Introduce los 15 dígitos del IMEI del terminal para asignarlo a esta mesa y sincronizarlo con Google Sheets:
                     </p>
                     <div class="inspector-imei-input-group">
-                        <input type="text" id="inspector-input-imei" class="inspector-imei-input" placeholder="Ej. 864209061234567" maxlength="20" autocomplete="off" onkeydown="if(event.key==='Enter') window.saveInspectorDeviceImei('${safeStore}', '${activeDevId}')">
+                        <input type="text" id="inspector-input-imei" class="inspector-imei-input" placeholder="Ej. 864209061234567" maxlength="25" autocomplete="off" onkeydown="if(event.key==='Enter') window.saveInspectorDeviceImei('${safeStore}', '${activeDevId}')">
                         <button type="button" class="btn-inspector-scan-imei" onclick="window.openImeiScanner({ targetInputId: 'inspector-input-imei', storeName: '${safeStore}', devId: '${activeDevId}', isInspector: true, title: 'Escanear · ${safeInspectorModelJs}', mode: '${inspectorScanMode}', canAutoSave: true })" title="Escanear código de barras o cámara">
                             <i class="fas fa-barcode"></i>
                         </button>
@@ -11865,7 +11863,7 @@ window.renderInspectorTerminalMgmt = function(storeName, model, themeClass, type
                         ${cleanImei}
                     </div>
                     <div id="inspector-imei-edit-box" style="display: none; margin-top: 10px;" class="inspector-imei-input-group">
-                        <input type="text" id="inspector-input-imei" class="inspector-imei-input" value="${cleanImei}" maxlength="20" autocomplete="off" onkeydown="if(event.key==='Enter') window.saveInspectorDeviceImei('${safeStore}', '${activeDevId}')">
+                        <input type="text" id="inspector-input-imei" class="inspector-imei-input" value="${cleanImei}" maxlength="25" autocomplete="off" onkeydown="if(event.key==='Enter') window.saveInspectorDeviceImei('${safeStore}', '${activeDevId}')">
                         <button type="button" class="btn-inspector-scan-imei" onclick="window.openImeiScanner({ targetInputId: 'inspector-input-imei', storeName: '${safeStore}', devId: '${activeDevId}', isInspector: true, title: 'Escanear · ${safeInspectorModelJs}', mode: '${inspectorScanMode}', canAutoSave: true })" title="Escanear código de barras o cámara">
                             <i class="fas fa-barcode"></i>
                         </button>
@@ -11893,7 +11891,7 @@ window.renderInspectorTerminalMgmt = function(storeName, model, themeClass, type
                 </div>
                 ${hasImei ? `<div id="inspector-imei-display-box" style="font-family: 'Consolas', monospace; font-size: 15px; font-weight: 700; color: #ffffff; letter-spacing: 1.5px; margin: 6px 0;">IMEI: ${cleanImei}</div>` : ''}
                 <div id="inspector-imei-edit-box" style="${hasImei ? 'display: none;' : 'display: none;'} margin-top: 8px;" class="inspector-imei-input-group">
-                    <input type="text" id="inspector-input-imei" class="inspector-imei-input" placeholder="IMEI opcional..." value="${cleanImei}" maxlength="20" onkeydown="if(event.key==='Enter') window.saveInspectorDeviceImei('${safeStore}', '${activeDevId}')">
+                    <input type="text" id="inspector-input-imei" class="inspector-imei-input" placeholder="IMEI opcional..." value="${cleanImei}" maxlength="25" onkeydown="if(event.key==='Enter') window.saveInspectorDeviceImei('${safeStore}', '${activeDevId}')">
                     <button type="button" class="btn-inspector-scan-imei" onclick="window.openImeiScanner({ targetInputId: 'inspector-input-imei', storeName: '${safeStore}', devId: '${activeDevId}', isInspector: true, title: 'Escanear · ${safeInspectorModelJs}', mode: '${inspectorScanMode}', canAutoSave: true })" title="Escanear código de barras o cámara">
                         <i class="fas fa-barcode"></i>
                     </button>
@@ -17259,8 +17257,40 @@ if (window.REAL_STORES_DATA && typeof initLocalImeiDatabase === 'function') {
 }
 
 // ==================================================
-// ESCÁNER HÍBRIDO DE CÓDIGOS DE BARRAS + CÁMARA OCR (IMEI / S/N)
+// ESCÁNER HÍBRIDO DE CÓDIGOS DE BARRAS + CÁMARA OCR EN VIVO (IMEI / S/N RELOJES Y PULSERAS)
 // ==================================================
+window.isSerialOnlyModel = function(modelName) {
+    return /\b(pad|watch|band|miband|smartband|buds|clip|openwear|reloj|pulsera|tablet|scooter|monitor|projector)\b/i.test(String(modelName || ''));
+};
+
+window.scanActionModalImei = function(which) {
+    const isRetired = (which === 'retired');
+    let modelName = '';
+    if (isRetired) {
+        const curEl = document.getElementById('modal-action-current-model');
+        modelName = curEl ? curEl.textContent : '';
+    } else {
+        const newSel = document.getElementById('modal-action-new-model');
+        const newCustom = document.getElementById('modal-action-new-model-custom');
+        if (newSel && newSel.value === '__custom__') {
+            modelName = newCustom ? newCustom.value : '';
+        } else if (newSel && newSel.value) {
+            modelName = newSel.value;
+        }
+        if (!modelName) {
+            const curEl = document.getElementById('modal-action-current-model');
+            modelName = curEl ? curEl.textContent : '';
+        }
+    }
+    const isSn = window.isSerialOnlyModel(modelName);
+    window.openImeiScanner({
+        targetInputId: isRetired ? 'modal-action-retired-imei' : 'modal-action-new-imei',
+        title: isRetired ? 'Escanear Código Retirado' : `Escanear · ${String(modelName || 'Nuevo Terminal').trim()}`,
+        mode: isSn ? 'sn' : 'imei',
+        canAutoSave: false
+    });
+};
+
 window.isValidImeiLuhn = function(val) {
     const s = String(val || '').trim();
     if (!/^\d{15}$/.test(s)) return false;
@@ -17276,20 +17306,245 @@ window.isValidImeiLuhn = function(val) {
     return (sum % 10) === 0;
 };
 
+window.validateXiaomiSerial = function(serial) {
+    const clean = String(serial || '').trim().toUpperCase().replace(/-/g, '/');
+    return /^\d{5}\/[A-Z0-9]{9,16}$/.test(clean);
+};
+
+window.findSerialOrImeiInText = (function() {
+    const UI_NOISE_RE = /^(NORMATIVA|ACERCA|NUMERO|SERIE|MODELO|DISPOSITIVO|BLUETOOTH|DIRECCION|MAC|VERSION|SISTEMA|BATERIA|AJUSTES|CONFIGURACION|INFORMACION|GARANTIA|REGULATORIO|REGULATORY|ABOUT|SERIAL|NUMBER|MODEL|DEVICE|SYSTEM|FIRMWARE|BATTERY|SETTINGS|INFO|IMEI|MEID|EID|ICCID|WIFI|WLAN|IP|ADDRESS|STATUS|ESTADO|NOMBRE|NAME|XIAOMI|REDMI|WATCH|BAND|SMART|PAD)$/i;
+
+    function fixDigitPrefix(str) {
+        return String(str || '')
+            .replace(/[OQ]/gi, '0')
+            .replace(/[I|l!]/g, '1')
+            .replace(/[Z]/gi, '2')
+            .replace(/[S$]/gi, '5')
+            .replace(/[G]/gi, '6')
+            .replace(/[B]/gi, '8');
+    }
+
+    function normalizeSerialSuffix(rawSuffix) {
+        const clean = String(rawSuffix || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+        if (clean.length < 9) return clean;
+        const head = clean.slice(0, -5);
+        const rawTail = clean.slice(-5);
+        // Solo normalizar O->0 e I/l->1 en los últimos 5 dígitos si mayoritariamente parecen numéricos
+        const digitLikeCount = (rawTail.match(/[0-9OIl]/g) || []).length;
+        if (digitLikeCount < 3) return clean;
+        const tail = rawTail.replace(/O/g, '0').replace(/[Il]/gi, '1');
+        return head + tail;
+    }
+
+    function buildValidSerialCandidate(rawPrefix, rawSuffix, trimTo14 = false) {
+        const prefix = fixDigitPrefix(rawPrefix);
+        if (!/^\d{5}$/.test(prefix)) return null;
+        let suffix = normalizeSerialSuffix(rawSuffix);
+        if (trimTo14 && suffix.length > 14 && suffix.length <= 18) {
+            suffix = suffix.slice(0, 14);
+        }
+        const candidate = `${prefix}/${suffix}`;
+        return window.validateXiaomiSerial(candidate) ? candidate : null;
+    }
+
+    function isMacLikeLine(line) {
+        return /([0-9A-F]{2}[:\-]){3,}/i.test(String(line || ''));
+    }
+
+    function filterLineTokens(line) {
+        const raw = String(line || '').match(/[A-Z0-9]{2,14}/gi) || [];
+        return raw.filter(t => !UI_NOISE_RE.test(t));
+    }
+
+    return function(rawText, options = {}) {
+        if (!rawText) return null;
+        const text = String(rawText);
+        // Limpiar artefactos comunes de bordes de pantallas circulares / pulseras
+        const cleanedText = text
+            .replace(/[|\\]/g, '/')
+            .replace(/[“”"«»~_•·]/g, ' ');
+
+        const lines = cleanedText
+            .split(/[\r\n]+/)
+            .map(l => l.trim())
+            .filter(Boolean);
+
+        // 1. DETECCIÓN MULTI-LÍNEA (1, 2 O 3 LÍNEAS) PARA RELOJES, PULSERAS Y TABLETS
+        for (let i = 0; i < lines.length; i++) {
+            const lineClean = lines[i].replace(/\s+/g, '');
+            let rawPref = null;
+            let firstPart = '';
+
+            const prefixSlashMatch = lineClean.match(/([0-9OQIl!ZSBG]{5})[/\-]([A-Z0-9]{0,16})/i);
+            if (prefixSlashMatch) {
+                rawPref = prefixSlashMatch[1];
+                firstPart = prefixSlashMatch[2] || '';
+            } else {
+                const hasSerialHeader = (i > 0 && /SERIE|SERIAL|S\/?N/i.test(lines[i - 1])) || /SERIE|SERIAL|S\/?N/i.test(lines[i]);
+                if (hasSerialHeader) {
+                    const spaceMatch = lines[i].match(/(?:^|[\s:])([0-9OQIl!ZSBG]{5})\s+([A-Z0-9]{4,16})(?:\s|$)/i);
+                    if (spaceMatch && /\d/.test(spaceMatch[2])) {
+                        rawPref = spaceMatch[1];
+                        firstPart = spaceMatch[2];
+                    }
+                }
+            }
+
+            if (!rawPref) continue;
+
+            // 1A. Completo exacto de 14 chars en la misma línea -> devolver al instante
+            if (firstPart.length === 14) {
+                const candExact14 = buildValidSerialCandidate(rawPref, firstPart, false);
+                if (candExact14) return { value: candExact14, type: 'SN', rawText: text };
+            }
+
+            // 1B. Partido en 2 líneas (ej. "58891/DPAK6H5RHO" + "0440" o "58891/DPAK6H5RH" + "00440")
+            if (firstPart.length < 14 && i + 1 < lines.length && !isMacLikeLine(lines[i + 1])) {
+                const nextTokens = filterLineTokens(lines[i + 1]);
+                for (const token of nextTokens) {
+                    const combined = firstPart + token;
+                    if (combined.length === 14) {
+                        if (firstPart.length !== 9 || /[0-9OIl]{2,}$/.test(token)) {
+                            const cand2 = buildValidSerialCandidate(rawPref, combined, false);
+                            if (cand2) return { value: cand2, type: 'SN', rawText: text };
+                        }
+                    }
+                }
+                if (firstPart.length !== 9) {
+                    for (const token of nextTokens) {
+                        const combined = firstPart + token;
+                        if (combined.length === 9 || (combined.length >= 9 && combined.length <= 16)) {
+                            const cand2 = buildValidSerialCandidate(rawPref, combined, false);
+                            if (cand2) return { value: cand2, type: 'SN', rawText: text };
+                        }
+                        if (combined.length > 14 && firstPart.length >= 8 && firstPart.length < 14 && /^[0-9OIl]{2,6}/.test(token)) {
+                            const candTrim = buildValidSerialCandidate(rawPref, combined, true);
+                            if (candTrim) return { value: candTrim, type: 'SN', rawText: text };
+                        }
+                    }
+                }
+            }
+
+            // Si tiene longitud exacta compacta (9 chars, ej. 75789/05Z400407) y no hubo continuación a 14 chars
+            if (firstPart.length === 9) {
+                const candExact9 = buildValidSerialCandidate(rawPref, firstPart, false);
+                if (candExact9) return { value: candExact9, type: 'SN', rawText: text };
+            }
+
+            // 1C. Partido en 3 líneas (pantallas estrechas de Smart Band: "58891/\nDPAK6H5R\nH00440" o "75789/\n05Z4\n00407")
+            if (firstPart.length <= 8 && i + 2 < lines.length && !isMacLikeLine(lines[i + 1]) && !isMacLikeLine(lines[i + 2])) {
+                const tokens1 = filterLineTokens(lines[i + 1]);
+                const tokens2 = filterLineTokens(lines[i + 2]);
+                for (const t1 of tokens1) {
+                    for (const t2 of tokens2) {
+                        const combined3 = firstPart + t1 + t2;
+                        if (combined3.length === 14 || combined3.length === 9) {
+                            const cand3Exact = buildValidSerialCandidate(rawPref, combined3, false);
+                            if (cand3Exact) return { value: cand3Exact, type: 'SN', rawText: text };
+                        }
+                    }
+                }
+                for (const t1 of tokens1) {
+                    for (const t2 of tokens2) {
+                        const combined3 = firstPart + t1 + t2;
+                        if (combined3.length >= 9 && combined3.length <= 16) {
+                            const cand3 = buildValidSerialCandidate(rawPref, combined3, false);
+                            if (cand3) return { value: cand3, type: 'SN', rawText: text };
+                        }
+                    }
+                }
+            }
+
+            // 1D. Fallback misma línea si tiene 9..16 caracteres válidos
+            if (firstPart.length >= 9 && firstPart.length <= 16) {
+                const candSingle = buildValidSerialCandidate(rawPref, firstPart, false);
+                if (candSingle) return { value: candSingle, type: 'SN', rawText: text };
+            }
+        }
+
+        // 2. EXPRESIÓN REGULAR CONTROLADA MULTILÍNEA (sin compactación global ciega)
+        const splitSerialRegex = /([0-9OQIl!ZSBG]{5})\s*[/\-]\s*([A-Z0-9]{4,14})(?:[\s\r\n~—\-]+([0-9OIl]{2,6}))?/gi;
+        let match;
+        while ((match = splitSerialRegex.exec(cleanedText)) !== null) {
+            const rawPref = match[1];
+            const part1 = match[2] || '';
+            const part2 = match[3] || '';
+            if (part1.length === 14 || part1.length === 9) {
+                const candExact = buildValidSerialCandidate(rawPref, part1, false);
+                if (candExact) return { value: candExact, type: 'SN', rawText: text };
+            }
+            if (part2) {
+                const candJoined = buildValidSerialCandidate(rawPref, part1 + part2, false);
+                if (candJoined) return { value: candJoined, type: 'SN', rawText: text };
+            }
+            const candSingle = buildValidSerialCandidate(rawPref, part1, false);
+            if (candSingle) return { value: candSingle, type: 'SN', rawText: text };
+        }
+
+        // 3. IMEIs DE 15 DÍGITOS POR LÍNEA CON VALIDACIÓN LUHN
+        if (options.allowImei !== false) {
+            const imeiPattern = /(?:^|[^\d])(\d(?:[ \t-]?\d){14})(?=[^\d]|$)/g;
+            let imeiMatch;
+            while ((imeiMatch = imeiPattern.exec(cleanedText)) !== null) {
+                const clean15 = imeiMatch[1].replace(/\D/g, '');
+                if (window.isValidImeiLuhn(clean15)) {
+                    return { value: clean15, type: 'IMEI', rawText: text };
+                }
+            }
+        }
+
+        return null;
+    };
+})();
+
 window.extractImeiCandidates = function(rawText, mode = 'imei', options = {}) {
     const text = String(rawText || '').trim();
     if (!text) return { candidates: [], rejectedReason: null };
 
-    if (mode === 'any') {
-        // Limpiar prefijos habituales (IMEI:, S/N:, SN:) manteniendo alfanuméricos y guiones
-        const cleaned = text.replace(/^(IMEI\d*|S\/?N)\s*[:#-]?\s*/i, '').trim();
-        const compact = cleaned.split(/\r?\n/)[0].trim().slice(0, 32);
-        return compact.length >= 4
-            ? { candidates: [compact], rejectedReason: null }
-            : { candidates: [], rejectedReason: 'too_short' };
+    const digitsOnly = text.replace(/\D/g, '');
+
+    if (mode === 'sn') {
+        if (options.isBarcode && /^\d{13}$/.test(digitsOnly)) {
+            return { candidates: [], rejectedReason: 'ean13', raw: digitsOnly };
+        }
+        const detected = window.findSerialOrImeiInText(text, { allowImei: true });
+        if (detected && detected.value) {
+            return { candidates: [detected.value], detectedType: detected.type, rejectedReason: null };
+        }
+        if (options.isBarcode) {
+            const cleanedBar = text.replace(/^(IMEI\d*|S\/?N)\s*[:#-]?\s*/i, '').trim();
+            const firstBarLine = cleanedBar.split(/\r?\n/)[0].trim().slice(0, 28);
+            if (firstBarLine.length >= 6 && /\d/.test(firstBarLine)) {
+                return { candidates: [firstBarLine], detectedType: 'SN', rejectedReason: null };
+            }
+        }
+        return { candidates: [], rejectedReason: 'no_sn' };
     }
 
-    const digitsOnly = text.replace(/\D/g, '');
+    if (mode === 'any') {
+        if (options.isBarcode) {
+            const cleaned = text.replace(/^(IMEI\d*|S\/?N)\s*[:#-]?\s*/i, '').trim();
+            const compact = cleaned.split(/\r?\n/)[0].trim().slice(0, 32);
+            return compact.length >= 4
+                ? { candidates: [compact], rejectedReason: null }
+                : { candidates: [], rejectedReason: 'too_short' };
+        }
+        const detectedAny = window.findSerialOrImeiInText(text, { allowImei: true });
+        if (detectedAny && detectedAny.value) {
+            return { candidates: [detectedAny.value], detectedType: detectedAny.type, rejectedReason: null };
+        }
+        const anyNoiseRe = /^(NORMATIVA|ACERCA|NUMERO|SERIE|MODELO|DISPOSITIVO|BLUETOOTH|DIRECCION|MAC|VERSION|SISTEMA|BATERIA|AJUSTES|CONFIGURACION|INFORMACION|ABOUT|SERIAL|NUMBER|MODEL|DEVICE|SYSTEM|FIRMWARE|BATTERY|SETTINGS|IMEI|MEID|WIFI|WLAN|ADDRESS|STATUS|ESTADO)$/i;
+        const tokens = text.match(/[A-Z0-9/\-]{6,28}/gi) || [];
+        for (let i = 0; i < tokens.length; i++) {
+            const tok = tokens[i];
+            if (!/\d/.test(tok)) continue;
+            if (anyNoiseRe.test(tok)) continue;
+            if (/^([0-9A-F]{2}[:\-]){2,}/i.test(tok)) continue;
+            return { candidates: [tok], rejectedReason: null };
+        }
+        return { candidates: [], rejectedReason: 'too_short' };
+    }
+
     if (options.isBarcode && /^\d{13}$/.test(digitsOnly)) {
         return { candidates: [], rejectedReason: 'ean13', raw: digitsOnly };
     }
@@ -17338,10 +17593,18 @@ window.ImeiScanner = {
         torchEnabled: false,
         track: null,
         isBusyOcr: false,
+        isInstantCapturing: false,
         lastScanTs: 0,
         lastBarcodeValue: '',
         keydownHandler: null,
-        visibilityHandler: null
+        visibilityHandler: null,
+        ocrWorker: null,
+        ocrWorkerPromise: null,
+        ocrLoopTimer: null,
+        ocrPassToggle: false,
+        ocrCanvas: null,
+        matchedCode: null,
+        ocrSessionId: 0
     },
     _scriptPromises: {},
 
@@ -17371,6 +17634,103 @@ window.ImeiScanner = {
         return this._scriptPromises[url];
     },
 
+    async _getOcrWorker() {
+        const st = this.state;
+        if (st.ocrWorker) return st.ocrWorker;
+        if (st.ocrWorkerPromise) return st.ocrWorkerPromise;
+
+        st.ocrWorkerPromise = (async () => {
+            try {
+                await this._loadExternalScriptOnce(
+                    'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js',
+                    () => typeof window.Tesseract !== 'undefined'
+                );
+                if (!window.Tesseract || typeof window.Tesseract.createWorker !== 'function') {
+                    throw new Error('Tesseract.createWorker no disponible');
+                }
+                const worker = await window.Tesseract.createWorker('eng');
+                const psmBlock = (window.Tesseract.PSM && window.Tesseract.PSM.SINGLE_BLOCK) ? window.Tesseract.PSM.SINGLE_BLOCK : '6';
+                await worker.setParameters({
+                    tessedit_pageseg_mode: psmBlock,
+                    tessedit_char_whitelist: '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz/- \n\r'
+                });
+                st.ocrWorker = worker;
+                return worker;
+            } catch (err) {
+                st.ocrWorkerPromise = null;
+                throw err;
+            }
+        })();
+
+        return st.ocrWorkerPromise;
+    },
+
+    _buildCroppedOcrCanvas(source, applyHighContrastInvert = false, isFullPhoto = false) {
+        const st = this.state;
+        const swRaw = isFullPhoto ? (source.naturalWidth || source.width || 0) : (source.videoWidth || 0);
+        const shRaw = isFullPhoto ? (source.naturalHeight || source.height || 0) : (source.videoHeight || 0);
+        if (!swRaw || !shRaw) return null;
+
+        let sx = 0, sy = 0, sw = swRaw, sh = shRaw, targetW, targetH;
+        if (isFullPhoto) {
+            const maxSide = 1000;
+            const scale = Math.min(1, maxSide / Math.max(swRaw, shRaw));
+            targetW = Math.max(1, Math.round(swRaw * scale));
+            targetH = Math.max(1, Math.round(shRaw * scale));
+        } else {
+            // Área central (90% ancho x 58% alto) para abarcar esferas de reloj y pulseras en 2-3 líneas
+            sw = Math.max(1, Math.round(swRaw * 0.9));
+            sh = Math.max(1, Math.round(shRaw * 0.58));
+            sx = Math.round((swRaw - sw) / 2);
+            sy = Math.round((shRaw - sh) / 2);
+            targetW = Math.min(640, sw);
+            const scale = targetW / sw;
+            targetH = Math.max(1, Math.round(sh * scale));
+        }
+
+        if (!st.ocrCanvas) {
+            st.ocrCanvas = document.createElement('canvas');
+        }
+        const canvas = st.ocrCanvas;
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (!ctx) return null;
+
+        ctx.drawImage(source, sx, sy, sw, sh, 0, 0, targetW, targetH);
+
+        if (applyHighContrastInvert) {
+            try {
+                const imgData = ctx.getImageData(0, 0, targetW, targetH);
+                const d = imgData.data;
+                let totalLum = 0;
+                const totalPx = d.length / 4;
+                for (let i = 0; i < d.length; i += 4) {
+                    totalLum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+                }
+                const isDarkScreen = (totalPx > 0) && ((totalLum / totalPx) < 128);
+                for (let i = 0; i < d.length; i += 4) {
+                    const gray = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+                    let adjusted = (gray - 128) * 1.65 + 128;
+                    adjusted = Math.min(255, Math.max(0, adjusted));
+                    if (isDarkScreen) adjusted = 255 - adjusted;
+                    d[i] = adjusted;
+                    d[i + 1] = adjusted;
+                    d[i + 2] = adjusted;
+                }
+                ctx.putImageData(imgData, 0, 0);
+            } catch (e) {}
+        }
+
+        return canvas;
+    },
+
+    async _recognizeCanvasWithWorker(canvas) {
+        const worker = await this._getOcrWorker();
+        const result = await worker.recognize(canvas);
+        return (result && result.data && result.data.text) ? result.data.text : '';
+    },
+
     _setStatus(msg, tone = '') {
         const el = document.getElementById('imei-scanner-status');
         if (!el) return;
@@ -17387,11 +17747,11 @@ window.ImeiScanner = {
             return;
         }
         box.style.display = 'flex';
-        const labelHtml = `<span style="width: 100%; font-size: 11px; font-weight: 700; color: #475569;">Detectados ${candidates.length} IMEIs (pulsa uno para aplicarlo):</span>`;
+        const labelHtml = `<span style="width: 100%; font-size: 11px; font-weight: 700; color: #475569;">Detectados ${candidates.length} códigos (pulsa uno para aplicarlo):</span>`;
         const pillsHtml = candidates.map((c, idx) => {
             const safeVal = escapeHtml(c);
             const safeJs = escapeHtml(escapeJsString(c));
-            return `<button type="button" class="imei-candidate-pill" onclick="window.ImeiScanner._applyScannedValue('${safeJs}')"><i class="fas fa-check-circle"></i> IMEI ${idx + 1}: ${safeVal}</button>`;
+            return `<button type="button" class="imei-candidate-pill" onclick="window.ImeiScanner._applyScannedValue('${safeJs}')"><i class="fas fa-check-circle"></i> Código ${idx + 1}: ${safeVal}</button>`;
         }).join('');
         box.innerHTML = labelHtml + pillsHtml;
     },
@@ -17420,8 +17780,45 @@ window.ImeiScanner = {
         } catch (e) {}
     },
 
+    _confirmDetectedWithFlash(code, detectedType = 'SN') {
+        const st = this.state;
+        const cleanCode = String(code || '').trim();
+        if (!cleanCode || st.matchedCode) return;
+
+        st.matchedCode = cleanCode;
+        if (st.ocrLoopTimer) {
+            clearTimeout(st.ocrLoopTimer);
+            st.ocrLoopTimer = null;
+        }
+
+        const reticle = document.getElementById('imei-scanner-reticle');
+        if (reticle) reticle.classList.add('is-matched');
+        const badge = document.getElementById('imei-scanner-matched-badge');
+        if (badge) {
+            badge.textContent = `✓ ${detectedType}: ${cleanCode}`;
+            badge.style.display = 'inline-flex';
+        }
+        this._setStatus(`¡${detectedType === 'SN' ? 'Número de Serie' : 'Código'} detectado: ${cleanCode}!`, 'ok');
+        this._playBeepAndVibrate();
+
+        const capturedSession = st.ocrSessionId;
+        setTimeout(() => {
+            if (!st.isOpen || st.ocrSessionId !== capturedSession) return;
+            this._applyScannedValue(cleanCode);
+        }, 240);
+    },
+
     async _stopAllCapture() {
         const st = this.state;
+        st.ocrSessionId += 1;
+        st.matchedCode = null;
+        st.isBusyOcr = false;
+        st.isInstantCapturing = false;
+
+        if (st.ocrLoopTimer) {
+            clearTimeout(st.ocrLoopTimer);
+            st.ocrLoopTimer = null;
+        }
         if (st.rafId) {
             try { cancelAnimationFrame(st.rafId); } catch (e) {}
             st.rafId = null;
@@ -17438,6 +17835,13 @@ window.ImeiScanner = {
         if (torchBtn) {
             torchBtn.style.display = 'none';
             torchBtn.classList.remove('is-active');
+        }
+        const reticle = document.getElementById('imei-scanner-reticle');
+        if (reticle) reticle.classList.remove('is-matched');
+        const badge = document.getElementById('imei-scanner-matched-badge');
+        if (badge) {
+            badge.style.display = 'none';
+            badge.textContent = '';
         }
         const video = document.getElementById('imei-scanner-video');
         if (video) {
@@ -17459,7 +17863,7 @@ window.ImeiScanner = {
 
     _handleDecodedRaw(rawText, source = 'barcode') {
         const st = this.state;
-        if (!st.isOpen || !rawText) return;
+        if (!st.isOpen || !rawText || st.matchedCode) return;
 
         const isBarcode = (source === 'barcode');
         const res = window.extractImeiCandidates(rawText, st.mode, { isBarcode });
@@ -17471,15 +17875,15 @@ window.ImeiScanner = {
         if (res.candidates.length > 1) {
             this._playBeepAndVibrate();
             this._renderCandidates(res.candidates);
-            this._setStatus(`Se detectaron ${res.candidates.length} IMEIs. Selecciona el que corresponda.`, 'ok');
+            this._setStatus(`Se detectaron ${res.candidates.length} códigos. Selecciona el que corresponda.`, 'ok');
             return;
         }
 
-        if (isBarcode && st.mode === 'imei') {
+        if (isBarcode && (st.mode === 'imei' || st.mode === 'sn')) {
             if (res.rejectedReason === 'ean13') {
-                this._setStatus(`EAN-13 detectado (${res.raw}). Apunta al código de barras de IMEI (15 dígitos).`, 'warn');
+                this._setStatus(`EAN-13 detectado (${res.raw}). Apunta al código de barras del ${st.mode === 'sn' ? 'S/N' : 'IMEI'}.`, 'warn');
             } else if (res.rejectedReason === 'invalid_luhn') {
-                this._setStatus('Código de 15 dígitos sin validación Luhn de IMEI. Cambia a modo "Libre" si es S/N.', 'warn');
+                this._setStatus('Código de 15 dígitos sin validación Luhn de IMEI. Cambia a "S/N" o "Libre" si es otro código.', 'warn');
             }
         }
     },
@@ -17521,10 +17925,71 @@ window.ImeiScanner = {
         }
     },
 
+    _startLiveOcrLoop(sessionId) {
+        const st = this.state;
+        if (st.ocrLoopTimer) {
+            clearTimeout(st.ocrLoopTimer);
+            st.ocrLoopTimer = null;
+        }
+
+        const scheduleNext = (delayMs) => {
+            if (!st.isOpen || st.ocrSessionId !== sessionId || st.mode !== 'sn' || st.matchedCode) return;
+            st.ocrLoopTimer = setTimeout(runTick, delayMs);
+        };
+
+        const runTick = async () => {
+            if (!st.isOpen || st.ocrSessionId !== sessionId || st.mode !== 'sn' || st.matchedCode) return;
+            if (st.isBusyOcr || st.isInstantCapturing) {
+                scheduleNext(120);
+                return;
+            }
+            const video = document.getElementById('imei-scanner-video');
+            if (!video || video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) {
+                scheduleNext(200);
+                return;
+            }
+
+            st.isBusyOcr = true;
+            try {
+                const useFilter = st.ocrPassToggle;
+                st.ocrPassToggle = !useFilter;
+                const canvas = this._buildCroppedOcrCanvas(video, useFilter, false);
+                if (canvas) {
+                    const rawText = await this._recognizeCanvasWithWorker(canvas);
+                    if (!st.isOpen || st.ocrSessionId !== sessionId || st.matchedCode) return;
+
+                    const detected = window.findSerialOrImeiInText(rawText, { allowImei: true });
+                    if (detected && detected.value) {
+                        this._confirmDetectedWithFlash(detected.value, detected.type);
+                        return;
+                    }
+                    if (!st.isInstantCapturing) {
+                        const cleanPreview = String(rawText || '').trim().replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').slice(0, 28);
+                        if (cleanPreview.length > 3) {
+                            this._setStatus(`Detectando S/N: ${cleanPreview}...`);
+                        } else {
+                            this._setStatus('Enfoca el Número de Serie en el recuadro (pantalla "Acerca de")...');
+                        }
+                    }
+                }
+            } catch (err) {
+                console.warn('Error en frame OCR en vivo:', err);
+            } finally {
+                st.isBusyOcr = false;
+                if (st.isOpen && st.ocrSessionId === sessionId && st.mode === 'sn' && !st.matchedCode) {
+                    scheduleNext(180);
+                }
+            }
+        };
+
+        scheduleNext(180);
+    },
+
     async _startCamera() {
         const st = this.state;
         if (!st.isOpen) return;
 
+        const sessionId = ++st.ocrSessionId;
         this._renderCandidates([]);
 
         if (typeof navigator === 'undefined' || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -17532,7 +17997,101 @@ window.ImeiScanner = {
             return;
         }
 
-        // Tier 1: BarcodeDetector nativo (Chrome/Edge/Android/Samsung Internet)
+        // Modo S/N Reloj/Pulsera/Pad: vídeo directo + OCR continuo en tiempo real (+ BarcodeDetector paralelo si existe)
+        if (st.mode === 'sn') {
+            try {
+                this._setStatus('Activando cámara y lector rápido de S/N...', '');
+                const [stream] = await Promise.all([
+                    navigator.mediaDevices.getUserMedia({
+                        video: {
+                            facingMode: { ideal: 'environment' },
+                            width: { ideal: 1280 },
+                            height: { ideal: 720 }
+                        },
+                        audio: false
+                    }),
+                    this._getOcrWorker()
+                ]);
+
+                if (!st.isOpen || st.ocrSessionId !== sessionId) {
+                    stream.getTracks().forEach(t => { try { t.stop(); } catch (e) {} });
+                    return;
+                }
+
+                st.stream = stream;
+                const video = document.getElementById('imei-scanner-video');
+                const html5Host = document.getElementById('imei-scanner-html5-host');
+                if (html5Host) html5Host.style.display = 'none';
+                if (video) {
+                    video.style.display = 'block';
+                    video.srcObject = stream;
+                    await video.play().catch(() => {});
+                }
+
+                const videoTrack = stream.getVideoTracks()[0];
+                if (videoTrack) {
+                    st.track = videoTrack;
+                    try {
+                        const caps = typeof videoTrack.getCapabilities === 'function' ? videoTrack.getCapabilities() : {};
+                        if (caps.focusMode && caps.focusMode.includes('continuous')) {
+                            await videoTrack.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
+                        }
+                        if (caps.torch) {
+                            const torchBtn = document.getElementById('btn-scanner-torch');
+                            if (torchBtn) torchBtn.style.display = 'inline-flex';
+                        }
+                    } catch (capErr) {}
+                }
+
+                // En paralelo, si el navegador soporta BarcodeDetector, leer también pegatina/caja del reloj
+                if ('BarcodeDetector' in window && video) {
+                    try {
+                        const desiredFormats = ['code_128', 'code_39', 'ean_13', 'itf', 'qr_code', 'data_matrix'];
+                        let formats = desiredFormats;
+                        if (typeof window.BarcodeDetector.getSupportedFormats === 'function') {
+                            const supported = await window.BarcodeDetector.getSupportedFormats();
+                            const intersection = desiredFormats.filter(f => supported.includes(f));
+                            if (intersection.length > 0) formats = intersection;
+                        }
+                        st.detector = new window.BarcodeDetector({ formats });
+                        const barLoop = async (ts) => {
+                            if (!st.isOpen || st.ocrSessionId !== sessionId || st.mode !== 'sn' || st.matchedCode) return;
+                            if (video.readyState >= 2 && ts - st.lastScanTs > 350) {
+                                st.lastScanTs = ts;
+                                try {
+                                    const codes = await st.detector.detect(video);
+                                    if (codes && codes.length > 0) {
+                                        for (let i = 0; i < codes.length; i++) {
+                                            if (codes[i].rawValue) this._handleDecodedRaw(codes[i].rawValue, 'barcode');
+                                            if (!st.isOpen || st.matchedCode) return;
+                                        }
+                                    }
+                                } catch (e) {}
+                            }
+                            if (st.isOpen && st.ocrSessionId === sessionId && st.mode === 'sn' && !st.matchedCode) {
+                                st.rafId = requestAnimationFrame(barLoop);
+                            }
+                        };
+                        st.rafId = requestAnimationFrame(barLoop);
+                    } catch (e) {}
+                }
+
+                this._setStatus('Enfoca el Número de Serie en el recuadro (pantalla "Acerca de")...');
+                this._startLiveOcrLoop(sessionId);
+                return;
+            } catch (snErr) {
+                console.warn('Error iniciando escáner S/N en vivo:', snErr);
+                await this._stopAllCapture();
+                if (snErr && (snErr.name === 'NotAllowedError' || snErr.name === 'PermissionDeniedError')) {
+                    this._setStatus('Permiso de cámara denegado. Usa "Foto / Galería" o concede permiso en el navegador.', 'error');
+                } else {
+                    this._setStatus('No se pudo iniciar la cámara para S/N. Usa "Foto / Galería" o cambia a modo Barras.', 'warn');
+                }
+                return;
+            }
+        }
+
+        // Tier 1 (IMEI / Libre): BarcodeDetector nativo (Chrome/Edge/Android/Samsung Internet)
         if ('BarcodeDetector' in window) {
             try {
                 const desiredFormats = ['code_128', 'code_39', 'ean_13', 'itf', 'qr_code', 'data_matrix', 'codabar'];
@@ -17553,7 +18112,7 @@ window.ImeiScanner = {
                     audio: false
                 });
 
-                if (!st.isOpen) {
+                if (!st.isOpen || st.ocrSessionId !== sessionId) {
                     stream.getTracks().forEach(t => t.stop());
                     return;
                 }
@@ -17590,8 +18149,8 @@ window.ImeiScanner = {
                 );
 
                 const scanLoop = async (ts) => {
-                    if (!st.isOpen || !st.detector || !video) return;
-                    if (!st.isBusyOcr && video.readyState >= 2 && ts - st.lastScanTs > 160) {
+                    if (!st.isOpen || st.ocrSessionId !== sessionId || !st.detector || !video) return;
+                    if (!st.isBusyOcr && !st.isInstantCapturing && video.readyState >= 2 && ts - st.lastScanTs > 160) {
                         st.lastScanTs = ts;
                         try {
                             const barcodes = await st.detector.detect(video);
@@ -17599,12 +18158,12 @@ window.ImeiScanner = {
                                 for (let i = 0; i < barcodes.length; i++) {
                                     const rawVal = barcodes[i].rawValue;
                                     if (rawVal) this._handleDecodedRaw(rawVal, 'barcode');
-                                    if (!st.isOpen) return;
+                                    if (!st.isOpen || st.ocrSessionId !== sessionId) return;
                                 }
                             }
                         } catch (detErr) {}
                     }
-                    if (st.isOpen) {
+                    if (st.isOpen && st.ocrSessionId === sessionId) {
                         st.rafId = requestAnimationFrame(scanLoop);
                     }
                 };
@@ -17627,7 +18186,7 @@ window.ImeiScanner = {
                 'https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js',
                 () => typeof window.Html5Qrcode !== 'undefined'
             );
-            if (!st.isOpen) return;
+            if (!st.isOpen || st.ocrSessionId !== sessionId) return;
 
             const video = document.getElementById('imei-scanner-video');
             const html5Host = document.getElementById('imei-scanner-html5-host');
@@ -17672,10 +18231,11 @@ window.openImeiScanner = function(opts = {}) {
 
     st.isOpen = true;
     st.ctx = opts;
-    st.mode = opts.mode || 'imei';
+    st.mode = (opts.mode === 'sn' || opts.mode === 'any') ? opts.mode : 'imei';
+    st.matchedCode = null;
 
     const titleEl = document.getElementById('imei-scanner-title');
-    if (titleEl) titleEl.textContent = opts.title || 'Escanear IMEI';
+    if (titleEl) titleEl.textContent = opts.title || 'Escanear IMEI / S/N';
 
     const autoWrap = document.getElementById('imei-scanner-autosave-wrap');
     const autoChk = document.getElementById('imei-scanner-autosave');
@@ -17687,7 +18247,7 @@ window.openImeiScanner = function(opts = {}) {
         autoChk.checked = savedPref === null ? true : (savedPref === 'true');
     }
 
-    window.setImeiScannerMode(st.mode);
+    window.setImeiScannerMode(st.mode, { restartCamera: false });
 
     modal.style.display = 'flex';
     modal.classList.remove('hidden');
@@ -17708,6 +18268,8 @@ window.closeImeiScanner = function() {
     const st = window.ImeiScanner.state;
     st.isOpen = false;
     st.isBusyOcr = false;
+    st.isInstantCapturing = false;
+    st.matchedCode = null;
 
     if (st.keydownHandler) {
         document.removeEventListener('keydown', st.keydownHandler);
@@ -17727,19 +18289,60 @@ window.closeImeiScanner = function() {
     }
 };
 
-window.setImeiScannerMode = function(mode) {
-    const nextMode = (mode === 'any') ? 'any' : 'imei';
-    window.ImeiScanner.state.mode = nextMode;
+window.setImeiScannerMode = async function(mode, opts = {}) {
+    const st = window.ImeiScanner.state;
+    const prevMode = st.mode;
+    const nextMode = (mode === 'sn' || mode === 'any') ? mode : 'imei';
+    st.mode = nextMode;
+
     const btnImei = document.getElementById('btn-scanner-mode-imei');
+    const btnSn = document.getElementById('btn-scanner-mode-sn');
     const btnAny = document.getElementById('btn-scanner-mode-any');
     if (btnImei) btnImei.classList.toggle('active', nextMode === 'imei');
+    if (btnSn) btnSn.classList.toggle('active', nextMode === 'sn');
     if (btnAny) btnAny.classList.toggle('active', nextMode === 'any');
+
+    const reticle = document.getElementById('imei-scanner-reticle');
+    if (reticle) {
+        reticle.classList.toggle('is-sn-mode', nextMode === 'sn');
+        reticle.classList.remove('is-matched');
+    }
+    const hintEl = document.getElementById('imei-scanner-reticle-hint');
+    if (hintEl) {
+        if (nextMode === 'sn') {
+            hintEl.style.display = 'flex';
+            hintEl.innerHTML = '<span>[ ENCUADRA EL NÚMERO DE SERIE ]</span><small>Ej: 58891/DPAK6H5RH00440 · 75789/05Z400407</small>';
+        } else {
+            hintEl.style.display = 'none';
+        }
+    }
+    const ocrBtn = document.getElementById('btn-scanner-ocr');
+    if (ocrBtn) {
+        ocrBtn.innerHTML = nextMode === 'sn'
+            ? '<i class="fas fa-bolt"></i> Capturar S/N ahora'
+            : '<i class="fas fa-font"></i> Leer números (OCR)';
+    }
+
     window.ImeiScanner._renderCandidates([]);
-    if (window.ImeiScanner.state.stream || window.ImeiScanner.state.html5Qr) {
+
+    if (st.isOpen && opts.restartCamera !== false) {
+        const crossedSnBoundary = (prevMode === 'sn' && nextMode !== 'sn') || (prevMode !== 'sn' && nextMode === 'sn');
+        if (crossedSnBoundary) {
+            await window.ImeiScanner._stopAllCapture();
+            if (st.isOpen && st.mode === nextMode) {
+                window.ImeiScanner._startCamera();
+            }
+            return;
+        }
+    }
+
+    if (st.stream || st.html5Qr) {
         window.ImeiScanner._setStatus(
-            nextMode === 'imei'
-                ? 'Modo IMEI (15 dígitos Luhn): apunta al código de barras del IMEI o pulsa OCR.'
-                : 'Modo Libre activo: acepta cualquier código de barras o S/N (Pad, Watch, Buds).'
+            nextMode === 'sn'
+                ? 'Enfoca el Número de Serie en el recuadro (pantalla "Acerca de")...'
+                : (nextMode === 'imei'
+                    ? 'Modo IMEI (15 dígitos Luhn): apunta al código de barras del IMEI o pulsa OCR.'
+                    : 'Modo Libre activo: acepta cualquier código de barras o etiqueta.')
         );
     }
 };
@@ -17766,37 +18369,58 @@ window.toggleImeiScannerTorch = async function() {
     }
 };
 
-window.ImeiScanner._runOcrOnCanvas = async function(canvas) {
+window.ImeiScanner._runOcrDoublePass = async function(source, isFullPhoto = false) {
     const st = this.state;
+    const sessionId = st.ocrSessionId;
+    // Pasada 1: imagen natural nítida
+    const canvasNatural = this._buildCroppedOcrCanvas(source, false, isFullPhoto);
+    if (canvasNatural) {
+        const text1 = await this._recognizeCanvasWithWorker(canvasNatural);
+        if (!st.isOpen || st.ocrSessionId !== sessionId) return null;
+        const parsed1 = window.extractImeiCandidates(text1, st.mode, { isBarcode: false });
+        if (parsed1.candidates.length > 0) return parsed1;
+    }
+
+    // Pasada 2: alto contraste + inversión automática para pantallas OLED oscuras
+    const canvasContrast = this._buildCroppedOcrCanvas(source, true, isFullPhoto);
+    if (canvasContrast) {
+        const text2 = await this._recognizeCanvasWithWorker(canvasContrast);
+        if (!st.isOpen || st.ocrSessionId !== sessionId) return null;
+        const parsed2 = window.extractImeiCandidates(text2, st.mode, { isBarcode: false });
+        if (parsed2.candidates.length > 0) return parsed2;
+    }
+
+    return { candidates: [], rejectedReason: st.mode === 'sn' ? 'no_sn' : 'no_imei' };
+};
+
+window.ImeiScanner._runOcrOnCanvas = async function(sourceOrCanvas) {
+    const st = this.state;
+    const sessionId = st.ocrSessionId;
     st.isBusyOcr = true;
     const btnOcr = document.getElementById('btn-scanner-ocr');
     if (btnOcr) btnOcr.disabled = true;
 
     try {
-        this._setStatus('Cargando lector OCR de números (primera vez)...', '');
-        await this._loadExternalScriptOnce(
-            'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js',
-            () => typeof window.Tesseract !== 'undefined'
+        this._setStatus(
+            st.ocrWorker ? 'Analizando imagen por OCR (doble pasada)...' : 'Cargando lector OCR rápido (primera vez)...',
+            ''
         );
-        if (!st.isOpen) return;
+        const parsed = await this._runOcrDoublePass(sourceOrCanvas, true);
+        if (!st.isOpen || st.ocrSessionId !== sessionId || !parsed) return;
 
-        this._setStatus('Leyendo dígitos del IMEI por cámara (OCR)...', '');
-        const whitelist = st.mode === 'imei' ? '0123456789IMEI: -\n' : '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-/: \n';
-        const result = await window.Tesseract.recognize(canvas, 'eng', {
-            tessedit_char_whitelist: whitelist
-        });
-        if (!st.isOpen) return;
-
-        const text = (result && result.data && result.data.text) ? result.data.text : '';
-        const parsed = window.extractImeiCandidates(text, st.mode, { isBarcode: false });
         if (parsed.candidates.length === 1) {
-            this._applyScannedValue(parsed.candidates[0]);
+            this._confirmDetectedWithFlash(parsed.candidates[0], parsed.detectedType || (st.mode === 'sn' ? 'SN' : 'IMEI'));
         } else if (parsed.candidates.length > 1) {
             this._playBeepAndVibrate();
             this._renderCandidates(parsed.candidates);
-            this._setStatus(`OCR detectó ${parsed.candidates.length} IMEIs. Pulsa el correcto.`, 'ok');
+            this._setStatus(`OCR detectó ${parsed.candidates.length} códigos. Pulsa el correcto.`, 'ok');
         } else {
-            this._setStatus('OCR no encontró un IMEI de 15 dígitos claro. Acerca el encuadre o mejora la luz.', 'warn');
+            this._setStatus(
+                st.mode === 'sn'
+                    ? 'OCR no detectó un S/N claro. Acerca la esfera/pantalla al recuadro o evita reflejos.'
+                    : 'OCR no encontró un IMEI de 15 dígitos claro. Acerca el encuadre o mejora la luz.',
+                'warn'
+            );
         }
     } catch (ocrErr) {
         console.warn('Error ejecutando OCR:', ocrErr);
@@ -17809,6 +18433,8 @@ window.ImeiScanner._runOcrOnCanvas = async function(canvas) {
 
 window.captureImeiWithOcr = async function() {
     const st = window.ImeiScanner.state;
+    if (!st.isOpen || st.isInstantCapturing || st.matchedCode) return;
+
     const video = document.getElementById('imei-scanner-video') || document.querySelector('#imei-scanner-html5-host video');
     if (!video || video.readyState < 2 || !video.videoWidth) {
         if (typeof window.showToast === 'function') {
@@ -17817,35 +18443,57 @@ window.captureImeiWithOcr = async function() {
         return;
     }
 
-    const vw = video.videoWidth;
-    const vh = video.videoHeight;
-    // Recortar la franja central del visor para mejorar precisión y velocidad de OCR
-    const sx = Math.round(vw * 0.06);
-    const sy = Math.round(vh * 0.22);
-    const sw = Math.round(vw * 0.88);
-    const sh = Math.round(vh * 0.56);
+    st.isInstantCapturing = true;
+    const sessionId = st.ocrSessionId;
+    const btnOcr = document.getElementById('btn-scanner-ocr');
+    if (btnOcr) btnOcr.disabled = true;
 
-    const canvas = document.createElement('canvas');
-    canvas.width = sw;
-    canvas.height = sh;
-    const ctx = canvas.getContext('2d');
-    ctx.drawImage(video, sx, sy, sw, sh, 0, 0, sw, sh);
-
-    // Preprocesado simple en escala de grises y contraste
     try {
-        const imgData = ctx.getImageData(0, 0, sw, sh);
-        const d = imgData.data;
-        for (let i = 0; i < d.length; i += 4) {
-            const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-            const boosted = Math.max(0, Math.min(255, (lum - 128) * 1.45 + 128));
-            d[i] = boosted;
-            d[i + 1] = boosted;
-            d[i + 2] = boosted;
+        // Mutex real: esperar a que termine cualquier frame en curso del bucle continuo
+        const waitStart = Date.now();
+        while (st.isBusyOcr && (Date.now() - waitStart) < 2500) {
+            await new Promise(r => setTimeout(r, 40));
+            if (!st.isOpen || st.ocrSessionId !== sessionId || st.matchedCode) return;
         }
-        ctx.putImageData(imgData, 0, 0);
-    } catch (e) {}
+        if (st.isBusyOcr) {
+            window.ImeiScanner._setStatus('Lector ocupado, inténtalo de nuevo en un instante.', 'warn');
+            return;
+        }
 
-    await window.ImeiScanner._runOcrOnCanvas(canvas);
+        st.isBusyOcr = true;
+        window.ImeiScanner._setStatus(
+            st.ocrWorker ? 'Capturando y analizando S/N / IMEI (doble pasada)...' : 'Cargando lector OCR rápido (primera vez)...',
+            ''
+        );
+
+        const parsed = await window.ImeiScanner._runOcrDoublePass(video, false);
+        if (!st.isOpen || st.ocrSessionId !== sessionId || st.matchedCode || !parsed) return;
+
+        if (parsed.candidates.length === 1) {
+            window.ImeiScanner._confirmDetectedWithFlash(
+                parsed.candidates[0],
+                parsed.detectedType || (st.mode === 'sn' ? 'SN' : 'IMEI')
+            );
+        } else if (parsed.candidates.length > 1) {
+            window.ImeiScanner._playBeepAndVibrate();
+            window.ImeiScanner._renderCandidates(parsed.candidates);
+            window.ImeiScanner._setStatus(`OCR detectó ${parsed.candidates.length} códigos. Pulsa el correcto.`, 'ok');
+        } else {
+            window.ImeiScanner._setStatus(
+                st.mode === 'sn'
+                    ? 'Acerca un poco más la pantalla del reloj/pulsera al recuadro o usa "Foto / Galería".'
+                    : 'OCR no encontró un IMEI de 15 dígitos claro. Acerca el encuadre o mejora la luz.',
+                'warn'
+            );
+        }
+    } catch (ocrErr) {
+        console.warn('Error en captura instantánea OCR:', ocrErr);
+        window.ImeiScanner._setStatus('Error en el lector OCR. Prueba con "Foto / Galería".', 'error');
+    } finally {
+        st.isBusyOcr = false;
+        st.isInstantCapturing = false;
+        if (btnOcr) btnOcr.disabled = false;
+    }
 };
 
 window.handleImeiScannerFile = async function(inputEl) {
@@ -17873,7 +18521,7 @@ window.handleImeiScannerFile = async function(inputEl) {
                         if (res.candidates.length > 1) {
                             window.ImeiScanner._playBeepAndVibrate();
                             window.ImeiScanner._renderCandidates(res.candidates);
-                            window.ImeiScanner._setStatus('Imagen decodificada. Elige el IMEI correcto.', 'ok');
+                            window.ImeiScanner._setStatus('Imagen decodificada. Elige el código correcto.', 'ok');
                             return;
                         }
                     }
@@ -17881,25 +18529,16 @@ window.handleImeiScannerFile = async function(inputEl) {
             } catch (detImgErr) {}
         }
 
-        // 2. Fallback OCR sobre la foto
+        // 2. Fallback OCR en doble pasada (natural + inversión OLED) sobre la foto
         const imgUrl = URL.createObjectURL(file);
         const img = new Image();
         img.onload = async () => {
             try {
-                const maxSide = 1400;
-                const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
-                const w = Math.max(1, Math.round(img.width * scale));
-                const h = Math.max(1, Math.round(img.height * scale));
-                const canvas = document.createElement('canvas');
-                canvas.width = w;
-                canvas.height = h;
-                const ctx = canvas.getContext('2d');
-                ctx.drawImage(img, 0, 0, w, h);
-                URL.revokeObjectURL(imgUrl);
-                await window.ImeiScanner._runOcrOnCanvas(canvas);
+                await window.ImeiScanner._runOcrOnCanvas(img);
             } catch (err) {
-                URL.revokeObjectURL(imgUrl);
                 window.ImeiScanner._setStatus('Error procesando la foto seleccionada.', 'error');
+            } finally {
+                URL.revokeObjectURL(imgUrl);
             }
         };
         img.onerror = () => {
@@ -18002,11 +18641,11 @@ window.openAddImeiModalScanner = function() {
     const sel = document.getElementById('add-imei-model');
     const customInp = document.getElementById('add-imei-model-custom');
     const chosen = (sel && sel.value === '__custom__') ? (customInp ? customInp.value : '') : (sel ? sel.value : '');
-    const isNonPhone = /\b(pad|watch|band|buds|clip)\b/i.test(String(chosen || ''));
+    const isSn = typeof window.isSerialOnlyModel === 'function' && window.isSerialOnlyModel(chosen);
     window.openImeiScanner({
         targetInputId: 'add-imei-code',
         title: `Escanear · ${chosen || 'Nuevo Terminal'}`,
-        mode: isNonPhone ? 'any' : 'imei',
+        mode: isSn ? 'sn' : 'imei',
         canAutoSave: false
     });
 };

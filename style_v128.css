@@ -8499,8 +8499,8 @@ textarea {
 
 .imei-scanner-mode-bar {
     display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 8px;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
     margin-bottom: 12px;
 }
 .imei-scanner-mode-pill {
@@ -8508,21 +8508,28 @@ textarea {
     background: #f8fafc;
     color: #475569;
     border-radius: 10px;
-    padding: 8px 10px;
-    font-size: 12px;
+    padding: 8px 6px;
+    font-size: 11.5px;
     font-weight: 700;
     cursor: pointer;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 6px;
+    gap: 5px;
     transition: all 0.18s ease;
+    white-space: nowrap;
 }
 .imei-scanner-mode-pill.active {
     background: #fff7ed;
     border-color: var(--mi-orange);
     color: #c2410c;
     box-shadow: 0 2px 8px rgba(255, 103, 0, 0.16);
+}
+.imei-scanner-mode-pill.active[data-mode="sn"] {
+    background: #f0fdfa;
+    border-color: #009ca6;
+    color: #0f766e;
+    box-shadow: 0 2px 8px rgba(0, 156, 166, 0.2);
 }
 
 .imei-scanner-viewport {
@@ -8554,6 +8561,71 @@ textarea {
     pointer-events: none;
     border-radius: 8px;
     box-shadow: 0 0 0 999px rgba(9, 13, 22, 0.42);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.18s ease;
+}
+.imei-scanner-reticle.is-sn-mode {
+    left: 5%;
+    right: 5%;
+    top: 15%;
+    bottom: 15%;
+    border: 1.5px solid rgba(45, 212, 191, 0.55);
+    box-shadow: 0 0 0 999px rgba(9, 13, 22, 0.36);
+}
+.imei-scanner-reticle.is-sn-mode .reticle-corner {
+    border-color: #2dd4bf;
+}
+.imei-scanner-reticle.is-sn-mode .imei-scanner-laser {
+    background: linear-gradient(90deg, transparent, #14b8a6, #5eead4, #14b8a6, transparent);
+    box-shadow: 0 0 10px rgba(45, 212, 191, 0.85);
+}
+.imei-scanner-reticle.is-matched {
+    border: 2px solid #34d399;
+    background: rgba(16, 185, 129, 0.22);
+    box-shadow: 0 0 0 999px rgba(9, 13, 22, 0.45), 0 0 24px rgba(52, 211, 153, 0.65);
+}
+.imei-scanner-reticle.is-matched .reticle-corner {
+    border-color: #34d399;
+}
+.imei-scanner-reticle-hint {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    padding: 0 10px;
+    color: #99f6e4;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+}
+.imei-scanner-reticle-hint span {
+    font-family: 'Consolas', monospace;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.6px;
+}
+.imei-scanner-reticle-hint small {
+    font-size: 10px;
+    color: #ccfbf1;
+    opacity: 0.9;
+    margin-top: 3px;
+}
+.imei-scanner-matched-badge {
+    position: relative;
+    z-index: 3;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 14px;
+    border-radius: 10px;
+    background: rgba(6, 78, 59, 0.94);
+    border: 1.5px solid #34d399;
+    color: #6ee7b7;
+    font-family: 'Consolas', monospace;
+    font-size: 13px;
+    font-weight: 800;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
 }
 .imei-scanner-reticle .reticle-corner {
     position: absolute;
