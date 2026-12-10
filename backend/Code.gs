@@ -418,15 +418,22 @@ function getUserList(ss) {
   return data.map(r => ({ email: r[0], nombre: r[0] })).filter(u => u.email);
 }
 
+function isValidUniqueRms(val) {
+  const s = String(val || '').trim().toUpperCase();
+  if (!s || s.length < 3) return false;
+  if (/^(?:-|0+|N\/A|NA|S\/N|SN|SIN\s*RMS|PENDIENTE|NONE|NULL|TBD)+$/i.test(s)) return false;
+  return true;
+}
+
 function getLiveStoresForSession(ss, sessionObj) {
   const storesSheet = getSheetDefensive(ss, 'Tiendas');
   if (!storesSheet) {
-    return { hasSheet: false, stores: [], allByKey: {}, headers: [], totalRows: 0, sampleRow: [], isAdmin: false, userRole: '', cleanEmail: '' };
+    return { hasSheet: false, stores: [], allByKey: {}, allByName: {}, uniqueByRms: {}, ambiguousRms: {}, headers: [], totalRows: 0, sampleRow: [], isAdmin: false, userRole: '', cleanEmail: '' };
   }
 
   const sData = getFastValues(storesSheet);
   if (!sData || sData.length === 0) {
-    return { hasSheet: true, stores: [], allByKey: {}, headers: [], totalRows: 0, sampleRow: [], isAdmin: false, userRole: '', cleanEmail: '' };
+    return { hasSheet: true, stores: [], allByKey: {}, allByName: {}, uniqueByRms: {}, ambiguousRms: {}, headers: [], totalRows: 0, sampleRow: [], isAdmin: false, userRole: '', cleanEmail: '' };
   }
 
   const headers = sData.shift() || [];
@@ -436,6 +443,9 @@ function getLiveStoresForSession(ss, sessionObj) {
   const cleanEmail = normalizeAuthStr((sessionObj && sessionObj.email) || '');
 
   const allByKey = {};
+  const allByName = {};
+  const uniqueByRms = {};
+  const ambiguousRms = {};
   const stores = [];
 
   sData.forEach(r => {
@@ -462,8 +472,20 @@ function getLiveStoresForSession(ss, sessionObj) {
 
     const normName = normalizeAuthStr(storeName);
     const normRms = String(storeObj.rms || '').trim().toUpperCase();
-    if (normName && !allByKey[normName]) allByKey[normName] = storeObj;
-    if (normRms && !allByKey[normRms]) allByKey[normRms] = storeObj;
+    if (normName && !allByName[normName]) {
+      allByName[normName] = storeObj;
+      allByKey[normName] = storeObj;
+    }
+    if (isValidUniqueRms(normRms)) {
+      if (ambiguousRms[normRms]) {
+        // Ya marcado como ambiguo
+      } else if (uniqueByRms[normRms] && normalizeAuthStr(uniqueByRms[normRms].nombre) !== normName) {
+        delete uniqueByRms[normRms];
+        ambiguousRms[normRms] = true;
+      } else if (!uniqueByRms[normRms]) {
+        uniqueByRms[normRms] = storeObj;
+      }
+    }
 
     let allowed = false;
     if (isAdmin) {
@@ -485,6 +507,9 @@ function getLiveStoresForSession(ss, sessionObj) {
     hasSheet: true,
     stores: stores,
     allByKey: allByKey,
+    allByName: allByName,
+    uniqueByRms: uniqueByRms,
+    ambiguousRms: ambiguousRms,
     headers: headers,
     totalRows: sData.length,
     sampleRow: sData[0] || [],
@@ -2861,10 +2886,27 @@ function handleBulkUpdateFeishuImeis(ss, data, session) {
 function handleGetFeishuImeis(ss, session) {
   try {
     const liveStoresRes = getLiveStoresForSession(ss, session || { rol: 'ADMIN', email: '' });
-    const liveByKey = liveStoresRes.allByKey || {};
+    const liveByName = liveStoresRes.allByName || liveStoresRes.allByKey || {};
+    const liveByRms = liveStoresRes.uniqueByRms || {};
     const sheet = getLdusStockSheet(ss);
     if (sheet && sheet.getLastRow() >= 2) {
       const data = getFastValues(sheet);
+      const sheetRmsFirstStore = {};
+      const sheetAmbiguousRms = {};
+      const sheetStoreNamesSet = {};
+      for (let j = 1; j < data.length; j++) {
+        const sN = normalizeAuthStr(String(data[j][2] || '').trim());
+        const sR = String(data[j][1] || '').trim().toUpperCase();
+        if (sN) sheetStoreNamesSet[sN] = true;
+        if (isValidUniqueRms(sR) && sN) {
+          if (sheetRmsFirstStore[sR] && sheetRmsFirstStore[sR] !== sN) {
+            sheetAmbiguousRms[sR] = true;
+          } else {
+            sheetRmsFirstStore[sR] = sN;
+          }
+        }
+      }
+
       const records = [];
       const storeMesas = {};
       for (let i = 1; i < data.length; i++) {
@@ -2872,13 +2914,22 @@ function handleGetFeishuImeis(ss, session) {
         const storeName = String(row[2] || '').trim();
         const rawRms = String(row[1] || '').trim().toUpperCase();
         const normName = normalizeAuthStr(storeName);
-        const liveStore = (normName && liveByKey[normName]) || (rawRms && liveByKey[rawRms]) || null;
+        const byNameStore = normName ? (liveByName[normName] || null) : null;
+        let liveStore = byNameStore;
+        if (!liveStore && isValidUniqueRms(rawRms) && !sheetAmbiguousRms[rawRms] && liveByRms[rawRms]) {
+          const candidateByRms = liveByRms[rawRms];
+          const candNorm = normalizeAuthStr(candidateByRms.nombre);
+          // Evitar fusionar dos tiendas distintas si candidateByRms ya tiene filas propias con otro nombre
+          if (!storeName || candNorm === normName || !sheetStoreNamesSet[candNorm]) {
+            liveStore = candidateByRms;
+          }
+        }
 
         let numMesas = Number(row[3]) || 0;
         if (numMesas <= 0 && liveStore && Number(liveStore.Mesa) > 0) {
           numMesas = Number(liveStore.Mesa);
         }
-        const resolvedStoreName = liveStore ? liveStore.nombre : storeName;
+        const resolvedStoreName = byNameStore ? byNameStore.nombre : (storeName || (liveStore ? liveStore.nombre : ''));
         if (resolvedStoreName && numMesas > 0) {
           storeMesas[resolvedStoreName] = numMesas;
         }
@@ -2927,17 +2978,41 @@ function handleGetFeishuImeis(ss, session) {
     }
     const data = getFastValues(auditSheet);
     if (data.length <= 1) return { success: true, source: 'none', records: [], tiendas: liveStoresRes.stores, hasLiveTiendas: liveStoresRes.hasSheet };
+    const auditRmsFirstStore = {};
+    const auditAmbiguousRms = {};
+    const auditStoreNamesSet = {};
+    for (let j = 1; j < data.length; j++) {
+      const sN = normalizeAuthStr(String(data[j][3] || '').trim());
+      const sR = String(data[j][2] || '').trim().toUpperCase();
+      if (sN) auditStoreNamesSet[sN] = true;
+      if (isValidUniqueRms(sR) && sN) {
+        if (auditRmsFirstStore[sR] && auditRmsFirstStore[sR] !== sN) {
+          auditAmbiguousRms[sR] = true;
+        } else {
+          auditRmsFirstStore[sR] = sN;
+        }
+      }
+    }
     const records = [];
     for (let i = 1; i < data.length; i++) {
       const rowStore = String(data[i][3] || '').trim();
       const rowRms = String(data[i][2] || '').trim().toUpperCase();
-      const liveStore = (rowStore && liveByKey[normalizeAuthStr(rowStore)]) || (rowRms && liveByKey[rowRms]) || null;
+      const rowNorm = normalizeAuthStr(rowStore);
+      const byNameStore = rowNorm ? (liveByName[rowNorm] || null) : null;
+      let liveStore = byNameStore;
+      if (!liveStore && isValidUniqueRms(rowRms) && !auditAmbiguousRms[rowRms] && liveByRms[rowRms]) {
+        const candidateByRms = liveByRms[rowRms];
+        const candNorm = normalizeAuthStr(candidateByRms.nombre);
+        if (!rowStore || candNorm === rowNorm || !auditStoreNamesSet[candNorm]) {
+          liveStore = candidateByRms;
+        }
+      }
       records.push({
         excelRow: data[i][16] || null,
         timestamp: data[i][0],
         cuenta: (liveStore && liveStore.cuenta) || data[i][1],
         rms: (liveStore && liveStore.rms) || data[i][2],
-        tienda: liveStore ? liveStore.nombre : data[i][3],
+        tienda: byNameStore ? byNameStore.nombre : (rowStore || (liveStore ? liveStore.nombre : '')),
         mesa: data[i][4],
         posicion: data[i][5],
         modelo: data[i][6],

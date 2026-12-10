@@ -13,7 +13,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="logo.png?v=219">
     <script>
     // AUTO-PURGA Y FORZADO DE ACTUALIZACIÓN DE CACHÉ
-    const CURRENT_VERSION = 'v246_live_tiendas_gas_url';
+    const CURRENT_VERSION = 'v248_updated_gas_url_imei_positions';
     window.APP_VERSION = CURRENT_VERSION;
 
     window.forceAppUpdate = async function(isAutomatic = true) {
@@ -33,6 +33,7 @@
             localStorage.removeItem('xiaomi_campaign_planograms_v155');
             localStorage.removeItem('xiaomi_campaign_planograms_v156');
             localStorage.removeItem('xiaomi_store_mesas_v187');
+            localStorage.removeItem('xiaomi_imei_edits_v187');
             localStorage.removeItem('cached_users_list');
             // Limpieza de notificaciones y estados fantasma
             Object.keys(localStorage).forEach(key => {
@@ -107,7 +108,7 @@
         }
     })();
     </script>
-    <link rel="stylesheet" href="style_v128.css?v=246">
+    <link rel="stylesheet" href="style_v128.css?v=248">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@500;600;700;800&display=swap" rel="stylesheet">
@@ -2359,6 +2360,6 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.3.0/exceljs.min.js" defer></script>
 
     <!-- Archivos principales de la aplicación (stores_imei_real.js se carga en diferido tras el login) -->
-    <script src="main_v130.js?v=246" defer></script>
+    <script src="main_v130.js?v=248" defer></script>
 </body>
 </html>

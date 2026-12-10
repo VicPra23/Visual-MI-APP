@@ -3,7 +3,7 @@
  */
 
 const APP_CONFIG = {
-    scriptUrl: 'https://script.google.com/macros/s/AKfycbyLTiCpetmL9zX0Sit8JHOBh33eiwwVXs7o2d02TUHkhigbICaKJBrnnqZ-tcRxJZxHAw/exec',
+    scriptUrl: 'https://script.google.com/macros/s/AKfycbyZVzQNYuHcnAJBH7nJKE6ptVPJ2UecYJACvJFwpCca2Zwwob4qYWTIXkNRPDudMVfTEw/exec',
     currentUser: null,
     currentReport: {
         category: '',
@@ -3956,7 +3956,7 @@ async function handleLogin(e) {
 
 function startApp(forceDashboard = false) {
     ensureAdminStoresHydrated();
-    if (typeof initLocalImeiDatabase === 'function') {
+    if (window.REAL_STORES_DATA && window.REAL_STORES_DATA.imei_db && typeof initLocalImeiDatabase === 'function') {
         initLocalImeiDatabase();
     }
     views.login.classList.add('hidden');
@@ -8191,6 +8191,13 @@ function getAllStoresList() {
     return getUserAccessibleStores();
 }
 
+function isValidStoreRms(val) {
+    const s = String(val || '').trim().toUpperCase();
+    if (!s || s.length < 3) return false;
+    if (/^(?:-|0+|N\/A|NA|S\/N|SN|SIN\s*RMS|PENDIENTE|NONE|NULL|TBD)+$/i.test(s)) return false;
+    return true;
+}
+
 // Helper para obtener los dispositivos de una tienda de forma robusta y tolerante a fallos
 function getStoreImeiDevices(storeOrName) {
     if (!APP_CONFIG.imeiDatabase || Object.keys(APP_CONFIG.imeiDatabase).length === 0) {
@@ -8211,13 +8218,13 @@ function getStoreImeiDevices(storeOrName) {
         return APP_CONFIG.imeiDatabase[keyMatch];
     }
 
-    // 3. Coincidencia por código RMS si viene disponible
+    // 3. Coincidencia por código RMS válido si viene disponible
     const storeObj = typeof storeOrName === 'object' ? storeOrName : null;
     const rms = (storeObj?.rms || storeObj?.codigo_tienda || storeObj?.StoreCode || '').trim().toUpperCase();
-    if (rms && window.REAL_STORES_DATA && window.REAL_STORES_DATA.stores) {
-        const foundMaster = window.REAL_STORES_DATA.stores.find(s => String(s.rms || '').trim().toUpperCase() === rms);
-        if (foundMaster && APP_CONFIG.imeiDatabase[foundMaster.nombre]) {
-            return APP_CONFIG.imeiDatabase[foundMaster.nombre];
+    if (isValidStoreRms(rms) && window.REAL_STORES_DATA && window.REAL_STORES_DATA.stores) {
+        const matchedMasters = window.REAL_STORES_DATA.stores.filter(s => String(s.rms || '').trim().toUpperCase() === rms);
+        if (matchedMasters.length === 1 && APP_CONFIG.imeiDatabase[matchedMasters[0].nombre]) {
+            return APP_CONFIG.imeiDatabase[matchedMasters[0].nombre];
         }
     }
 
@@ -8319,9 +8326,31 @@ function syncImeiStoresWithLiveTiendas(options) {
     const liveStores = getUserAccessibleStores() || [];
 
     const existingNormMap = {};
+    const dbRmsCounts = {};
+    const dbUniqueRmsMap = {};
     Object.keys(APP_CONFIG.imeiDatabase).forEach(k => {
         const nk = normalizeString(k);
         if (nk && !existingNormMap[nk]) existingNormMap[nk] = k;
+        const arr = APP_CONFIG.imeiDatabase[k];
+        if (Array.isArray(arr) && arr[0]) {
+            const rmsUpper = String(arr[0].rms || '').trim().toUpperCase();
+            if (isValidStoreRms(rmsUpper)) {
+                dbRmsCounts[rmsUpper] = (dbRmsCounts[rmsUpper] || 0) + 1;
+                if (dbRmsCounts[rmsUpper] === 1) {
+                    dbUniqueRmsMap[rmsUpper] = k;
+                } else {
+                    delete dbUniqueRmsMap[rmsUpper];
+                }
+            }
+        }
+    });
+
+    const liveRmsCounts = {};
+    liveStores.forEach(s => {
+        const rmsUpper = String((s && s.rms) || '').trim().toUpperCase();
+        if (isValidStoreRms(rmsUpper)) {
+            liveRmsCounts[rmsUpper] = (liveRmsCounts[rmsUpper] || 0) + 1;
+        }
     });
 
     let dbMutated = false;
@@ -8338,10 +8367,9 @@ function syncImeiStoresWithLiveTiendas(options) {
         let targetKey = APP_CONFIG.imeiDatabase[storeName] ? storeName : existingNormMap[normName];
         if (!targetKey && liveRms) {
             const rmsUpper = liveRms.toUpperCase();
-            targetKey = Object.keys(APP_CONFIG.imeiDatabase).find(k => {
-                const arr = APP_CONFIG.imeiDatabase[k];
-                return Array.isArray(arr) && arr[0] && String(arr[0].rms || '').trim().toUpperCase() === rmsUpper;
-            });
+            if (isValidStoreRms(rmsUpper) && liveRmsCounts[rmsUpper] === 1 && dbRmsCounts[rmsUpper] === 1) {
+                targetKey = dbUniqueRmsMap[rmsUpper];
+            }
         }
 
         if (targetKey && Array.isArray(APP_CONFIG.imeiDatabase[targetKey]) && APP_CONFIG.imeiDatabase[targetKey].length > 0) {
@@ -8361,11 +8389,8 @@ function syncImeiStoresWithLiveTiendas(options) {
                 if (liveRms && d.rms !== liveRms) { d.rms = liveRms; dbMutated = true; }
                 if (liveMesas > 0 && d.numMesas !== liveMesas) { d.numMesas = liveMesas; dbMutated = true; }
             });
-        } else {
-            APP_CONFIG.imeiDatabase[storeName] = buildDefaultDevicesForNewStore(s);
-            existingNormMap[normName] = storeName;
-            dbMutated = true;
         }
+        // Si la tienda todavía no existe en imeiDatabase (sin filas en LDUS DUMMY STOCK), no inventar productos ficticios
     });
 
     if (dbMutated && window.REAL_STORES_DATA) {
@@ -8556,10 +8581,16 @@ function saveImeiDbLocally() {
             const devs = APP_CONFIG.imeiDatabase[store];
             if (Array.isArray(devs)) {
                 devs.forEach(d => {
-                    const isChanged = d.motivoCambio || d.imeiCambio || d.observacionCambio || 
-                                     d.fechaModificacion || (d.imei && d.imei !== d.imeiOriginal) || 
-                                     d.tipoAccion || d.isDummy || (d.tipologia === 'Dummy') ||
-                                     (d.modeloAnterior && d.modelo !== d.modeloAnterior);
+                    const isChanged = Boolean(
+                        d._locallyEdited ||
+                        d.motivoCambio ||
+                        d.imeiCambio ||
+                        d.observacionCambio ||
+                        d.fechaModificacion ||
+                        d.tipoAccion ||
+                        (d.imei && String(d.imei).trim() !== String(d.imeiOriginal || '').trim()) ||
+                        (d.modeloAnterior && d.modelo !== d.modeloAnterior)
+                    );
                     if (isChanged) {
                         if (!edits[store]) edits[store] = [];
                         edits[store].push({
@@ -8578,13 +8609,18 @@ function saveImeiDbLocally() {
                             motivoCambio: d.motivoCambio,
                             observacionCambio: d.observacionCambio,
                             fechaModificacion: d.fechaModificacion,
-                            tipoAccion: d.tipoAccion
+                            tipoAccion: d.tipoAccion,
+                            _locallyEdited: !!d._locallyEdited
                         });
                     }
                 });
             }
         });
-        localStorage.setItem('xiaomi_imei_edits_v187', JSON.stringify(edits));
+        if (Object.keys(edits).length > 0) {
+            localStorage.setItem('xiaomi_imei_edits_v187', JSON.stringify(edits));
+        } else {
+            localStorage.removeItem('xiaomi_imei_edits_v187');
+        }
         // Limpieza proactiva de versiones anteriores pesadas
         localStorage.removeItem('xiaomi_imei_edits_v168');
         localStorage.removeItem('xiaomi_imei_db_v163');
@@ -8601,6 +8637,7 @@ window.saveImeiDbLocally = saveImeiDbLocally;
 // conservando `excelPosicion` y `excelRow` intactos para el cruce exacto con Google Sheets / Excel.
 function normalizeMesa1Watch17Swap(devicesList) {
     if (!Array.isArray(devicesList) || devicesList.length < 2) return devicesList;
+    if (devicesList.some(d => d && d._watch17Swapped)) return devicesList;
     const isMesa1 = (d) => !d || !d.mesa || /^mesa\s*1$/i.test(String(d.mesa).trim());
     const isWatchS5_45 = (m) => /^xiaomi\s+watch\s+s5\s+45\s*mm$/i.test(String(m || '').trim().replace(/\s+/g, ' '));
     const isXiaomi17 = (m) => /^xiaomi\s+17(?:\s+(?:black|white|green|purple|blue|silver|gold))?$/i.test(String(m || '').trim().replace(/\s+/g, ' '));
@@ -8612,12 +8649,16 @@ function normalizeMesa1Watch17Swap(devicesList) {
     for (let i = 0; i < mesa1Items.length - 1; i++) {
         const a = mesa1Items[i];
         const b = mesa1Items[i + 1];
-        if (isWatchS5_45(a.modelo) && isXiaomi17(b.modelo)) {
+        const posA = parseInt(a.posicion, 10);
+        const posB = parseInt(b.posicion, 10);
+        if (!isNaN(posA) && !isNaN(posB) && posA !== posB && isWatchS5_45(a.modelo) && isXiaomi17(b.modelo)) {
             if (a.excelPosicion === undefined) a.excelPosicion = a.posicion;
             if (b.excelPosicion === undefined) b.excelPosicion = b.posicion;
             const tmpPos = a.posicion;
             a.posicion = b.posicion;
             b.posicion = tmpPos;
+            a._watch17Swapped = true;
+            b._watch17Swapped = true;
             break;
         }
     }
@@ -8627,13 +8668,33 @@ window.normalizeMesa1Watch17Swap = normalizeMesa1Watch17Swap;
 
 // Inicialización de la base de datos de IMEIs local
 function initLocalImeiDatabase() {
+    // Nunca sobrescribir datos frescos ya cargados desde Google Sheets (LDUS DUMMY STOCK)
+    if (window._imeiDbFromLiveSheet && APP_CONFIG.imeiDatabase && Object.keys(APP_CONFIG.imeiDatabase).length > 0) {
+        if (APP_CONFIG.currentUser && typeof syncImeiStoresWithLiveTiendas === 'function') {
+            syncImeiStoresWithLiveTiendas({ refreshUI: false });
+        }
+        return;
+    }
+
+    const isRealUserDelta = (savedDev) => Boolean(
+        savedDev && (
+            savedDev._locallyEdited ||
+            savedDev.tipoAccion ||
+            savedDev.motivoCambio ||
+            savedDev.observacionCambio ||
+            savedDev.fechaModificacion ||
+            savedDev.imeiCambio ||
+            savedDev.modeloCambio ||
+            (savedDev.imei && String(savedDev.imei).trim() !== String(savedDev.imeiOriginal || '').trim())
+        )
+    );
+
     // Si window.REAL_STORES_DATA existe, priorizar la base de datos real extraída de Feishu
     if (window.REAL_STORES_DATA && window.REAL_STORES_DATA.imei_db) {
         const baseDb = JSON.parse(JSON.stringify(window.REAL_STORES_DATA.imei_db));
 
-        // Fusionar ediciones guardadas localmente
+        // Fusionar ediciones reales guardadas localmente (descartando dummies residuales sin acción)
         try {
-            // 1. Probar deltas ligeros v187 o v168
             const editsStr = localStorage.getItem('xiaomi_imei_edits_v187') || localStorage.getItem('xiaomi_imei_edits_v168');
             let hasAppliedEdits = false;
 
@@ -8647,10 +8708,11 @@ function initLocalImeiDatabase() {
                             const targetKey = baseDb[storeName] ? storeName : Object.keys(baseDb).find(k => normalizeString(k) === normK);
                             if (targetKey && baseDb[targetKey]) {
                                 savedList.forEach(savedDev => {
+                                    if (!isRealUserDelta(savedDev)) return;
                                     const targetDev = baseDb[targetKey].find(d =>
                                         d.id === savedDev.id ||
-                                        (d.mesa === savedDev.mesa && savedDev.modelo && normalizeString(d.modelo) === normalizeString(savedDev.modelo)) ||
-                                        (d.mesa === savedDev.mesa && (d.excelPosicion || d.posicion) === (savedDev.excelPosicion || savedDev.posicion))
+                                        (d.mesa === savedDev.mesa && (d.excelPosicion || d.posicion) === (savedDev.excelPosicion || savedDev.posicion)) ||
+                                        (d.mesa === savedDev.mesa && savedDev.modelo && normalizeString(d.modelo) === normalizeString(savedDev.modelo))
                                     );
                                     if (targetDev) {
                                         if (savedDev.modelo) targetDev.modelo = savedDev.modelo;
@@ -8668,12 +8730,13 @@ function initLocalImeiDatabase() {
                                         if (savedDev.modeloCambio) targetDev.modeloCambio = savedDev.modeloCambio;
                                         if (savedDev.fechaModificacion) targetDev.fechaModificacion = savedDev.fechaModificacion;
                                         if (savedDev.tipoAccion) targetDev.tipoAccion = savedDev.tipoAccion;
+                                        targetDev._locallyEdited = true;
+                                        hasAppliedEdits = true;
                                     }
                                 });
                             }
                         }
                     });
-                    hasAppliedEdits = true;
                 }
             }
 
@@ -8688,7 +8751,7 @@ function initLocalImeiDatabase() {
                 }
             }
 
-            // 3. Si no hay deltas, migrar desde versiones anteriores pesadas
+            // 3. Limpiar deltas heredados antiguos sin sobrescribir modelos reales con mocks antiguos
             if (!hasAppliedEdits) {
                 const legacyStr = localStorage.getItem('xiaomi_imei_db_v163') ||
                                  localStorage.getItem('xiaomi_imei_db_v162') ||
@@ -8705,10 +8768,11 @@ function initLocalImeiDatabase() {
                                 const targetKey = baseDb[storeName] ? storeName : Object.keys(baseDb).find(k => normalizeString(k) === normK);
                                 if (targetKey && baseDb[targetKey]) {
                                     savedList.forEach(savedDev => {
+                                        if (!isRealUserDelta(savedDev)) return;
                                         const targetDev = baseDb[targetKey].find(d =>
                                             d.id === savedDev.id ||
-                                            (d.mesa === savedDev.mesa && savedDev.modelo && normalizeString(d.modelo) === normalizeString(savedDev.modelo)) ||
-                                            (d.mesa === savedDev.mesa && (d.excelPosicion || d.posicion) === (savedDev.excelPosicion || savedDev.posicion))
+                                            (d.mesa === savedDev.mesa && (d.excelPosicion || d.posicion) === (savedDev.excelPosicion || savedDev.posicion)) ||
+                                            (d.mesa === savedDev.mesa && savedDev.modelo && normalizeString(d.modelo) === normalizeString(savedDev.modelo))
                                         );
                                         if (targetDev) {
                                             if (savedDev.modelo) targetDev.modelo = savedDev.modelo;
@@ -8724,6 +8788,7 @@ function initLocalImeiDatabase() {
                                             if (savedDev.imeiCambio) targetDev.imeiCambio = savedDev.imeiCambio;
                                             if (savedDev.modeloCambio) targetDev.modeloCambio = savedDev.modeloCambio;
                                             if (savedDev.fechaModificacion) targetDev.fechaModificacion = savedDev.fechaModificacion;
+                                            targetDev._locallyEdited = true;
                                         }
                                     });
                                 }
@@ -8763,80 +8828,13 @@ function initLocalImeiDatabase() {
         return;
     }
 
-    try {
-        const saved = localStorage.getItem('xiaomi_imei_db');
-        if (saved) {
-            const parsed = JSON.parse(saved);
-            if (parsed && Object.keys(parsed).length > 20) {
-                APP_CONFIG.imeiDatabase = parsed;
-                return;
-            }
-        }
-    } catch(e) {
-        console.warn('Error reading local IMEI db:', e);
+    // Sin stores_imei_real.js aún en memoria: nunca generar productos falsos ni ensuciar localStorage
+    if (!APP_CONFIG.imeiDatabase || typeof APP_CONFIG.imeiDatabase !== 'object') {
+        APP_CONFIG.imeiDatabase = {};
     }
-
-    // Si no hay datos, generar datos iniciales automáticos para las tiendas
-    const stores = getAllStoresList();
-    const catalog = APP_CONFIG.deviceCatalog && APP_CONFIG.deviceCatalog.length > 0 ? APP_CONFIG.deviceCatalog : [
-        { Modelo: "Xiaomi 14T Pro 5G", 'Código Dispositivo': "XR100004452", Tipología: "LDU" },
-        { Modelo: "Xiaomi 14T 5G", 'Código Dispositivo': "XR100004451", Tipología: "LDU" },
-        { Modelo: "Xiaomi 14T Black (Dummy)", 'Código Dispositivo': "XR100004450", Tipología: "Dummy" },
-        { Modelo: "Redmi Note 15 5G Black", 'Código Dispositivo': "XR100006315", Tipología: "LDU" },
-        { Modelo: "Redmi Note 15 5G Blue (Dummy)", 'Código Dispositivo': "XR100006316", Tipología: "Dummy" },
-        { Modelo: "Xiaomi Watch S3 Black", 'Código Dispositivo': "XR100003318", Tipología: "LDU" },
-        { Modelo: "Xiaomi Pad 6S Pro", 'Código Dispositivo': "XR100002100", Tipología: "LDU" },
-        { Modelo: "Redmi Buds 6 White", 'Código Dispositivo': "XR100004451", Tipología: "Dummy" }
-    ];
-
-    const newDb = {};
-    stores.forEach((store, sIdx) => {
-        const mesaCount = Math.max(1, Math.min(3, parseInt(store.Mesa) || 1));
-        const storeDevices = [];
-        let devCounter = 1;
-
-        for (let m = 1; m <= mesaCount; m++) {
-            const positionsPerTable = 6;
-            for (let p = 1; p <= positionsPerTable; p++) {
-                const sampleDevice = catalog[(sIdx * 3 + m * 2 + p) % catalog.length];
-                const isDummy = String(sampleDevice.Tipología || '').toUpperCase().includes('DUMMY') || 
-                                String(sampleDevice.Modelo || '').toUpperCase().includes('DUMMY');
-                
-                // Algunos LDU con IMEI volcado, otros vacíos para rellenar
-                let sampleImei = '';
-                if (!isDummy) {
-                    if (p % 2 === 1) {
-                        sampleImei = "86" + String(1000000000000 + sIdx * 1000000 + m * 10000 + p * 111).slice(0, 13);
-                    }
-                }
-
-                storeDevices.push({
-                    id: `dev_${store.nombre.replace(/[^a-zA-Z0-9]/g, '_')}_m${m}_p${p}`,
-                    tienda: store.nombre,
-                    cuenta: store.cuenta || 'General',
-                    mesa: `Mesa ${m}`,
-                    posicion: p,
-                    tipologia: isDummy ? 'Dummy' : 'LDU',
-                    modelo: sampleDevice.Modelo || `Xiaomi Modelo ${p}`,
-                    codigo: sampleDevice['Código Dispositivo'] || sampleDevice.codigo || `XR10000${100 + p}`,
-                    imei: sampleImei,
-                    imeiOriginal: sampleImei,
-                    isDummy: isDummy,
-                    motivoCambio: '',
-                    observacionCambio: '',
-                    fechaModificacion: ''
-                });
-                devCounter++;
-            }
-        }
-        newDb[store.nombre] = storeDevices;
-    });
-
-    APP_CONFIG.imeiDatabase = newDb;
     if (APP_CONFIG.currentUser && typeof syncImeiStoresWithLiveTiendas === 'function') {
         syncImeiStoresWithLiveTiendas({ refreshUI: false });
     }
-    saveImeiDbLocally();
 }
 
 window.initImeisView = function() {
@@ -9253,10 +9251,6 @@ window.updateDashboardImeisWidget = function() {
                     }
                 }
             });
-        } else {
-            const mesaCount = Math.max(1, parseInt(store.Mesa) || 1);
-            missingLdus = mesaCount * 3;
-            totalLdus = mesaCount * 3;
         }
 
         if (missingLdus > 0) {
@@ -9452,15 +9446,26 @@ window.renderStoreImeis = function() {
         return;
     }
 
-    // Obtener los dispositivos de la tienda
-    let storeDevices = getStoreImeiDevices(storeName);
-    if (!storeDevices || storeDevices.length === 0) {
-        // Si no existen en la BD, construirlos al vuelo con el planograma real del clúster
-        const allStores = getAllStoresList();
-        const foundStore = allStores.find(s => String(s.nombre || '').toLowerCase() === storeName.toLowerCase());
-        storeDevices = buildDefaultDevicesForNewStore(foundStore || { nombre: storeName, cuenta: 'General', Mesa: 1 });
-        APP_CONFIG.imeiDatabase[storeName] = storeDevices;
-        saveImeiDbLocally();
+    // Obtener los dispositivos de la tienda (sin inventar productos si no existen filas reales para esta tienda)
+    const storeDevices = getStoreImeiDevices(storeName) || [];
+    if (storeDevices.length === 0) {
+        if (metricsBar) {
+            metricsBar.style.display = 'grid';
+            const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+            setTxt('metric-imei-mesas', '0');
+            setTxt('metric-imei-total-ldus', '0');
+            setTxt('metric-imei-ok-ldus', '0');
+            setTxt('metric-imei-pending-ldus', '0');
+            setTxt('metric-imei-dummies', '0');
+        }
+        container.innerHTML = `
+            <div style="text-align: center; padding: 3rem 1.5rem; background: #fff; border-radius: 12px; border: 1px dashed #ffd591;">
+                <i class="fas fa-box-open" style="font-size: 2.2rem; color: var(--mi-orange); margin-bottom: 10px; display: block;"></i>
+                <h4 style="color: #333; margin: 0 0 6px;">Sin terminales cargados en LDUS DUMMY STOCK</h4>
+                <p style="color: #777; font-size: 13px; max-width: 480px; margin: 0 auto;">Esta tienda figura en <strong>Tiendas</strong> pero aún no tiene filas registradas en la pestaña <strong>LDUS DUMMY STOCK</strong>. Puedes añadir el primer terminal con el botón <strong>+ Añadir Terminal</strong> o pulsar <strong>Sincronizar</strong> cuando el Sheet tenga sus filas.</p>
+            </div>
+        `;
+        return;
     }
 
     // Calcular Métricas Globales de la tienda seleccionada
@@ -10912,6 +10917,7 @@ window.submitImeiAction = async function(event) {
             dev.motivoCambio = motivoStr;
             dev.observacionCambio = observaciones;
             dev.fechaModificacion = todayFormatted;
+            dev._locallyEdited = true;
             if (res.targetRow) dev.excelRow = res.targetRow;
         }
 
@@ -16698,8 +16704,9 @@ window.rebuildImeiDbFromSheetRecords = function(records, storeMesas) {
         const storeKey = canonStoreMap[normStore] || rawTienda;
         if (normStore && !canonStoreMap[normStore]) canonStoreMap[normStore] = storeKey;
 
-        const rawMesa = String(rec.mesa || 'Mesa 1').trim();
-        const mesaLabel = /^\d+$/.test(rawMesa) ? `Mesa ${rawMesa}` : rawMesa;
+        const rawMesa = String(rec.mesa || 'Mesa 1').trim().replace(/\s+/g, ' ');
+        const mesaMatch = rawMesa.match(/^(?:mesa\s*)?(\d+)$/i);
+        const mesaLabel = mesaMatch ? `Mesa ${mesaMatch[1]}` : rawMesa;
         const mesaNum = mesaLabel.replace(/\D/g, '') || '1';
         const counterKey = `${storeKey}||${mesaLabel}`;
         const pos = (mesaPosCounters[counterKey] = (mesaPosCounters[counterKey] || 0) + 1);
@@ -16782,6 +16789,7 @@ window.rebuildImeiDbFromSheetRecords = function(records, storeMesas) {
     const totalStores = Object.keys(rebuiltDb).length;
 
     APP_CONFIG.imeiDatabase = rebuiltDb;
+    window._imeiDbFromLiveSheet = true;
     if (window.REAL_STORES_DATA) {
         window.REAL_STORES_DATA.imei_db = rebuiltDb;
     }
@@ -19702,7 +19710,8 @@ window.submitAddImeiDevice = async function(event) {
         if (!APP_CONFIG.imeiDatabase) APP_CONFIG.imeiDatabase = {};
         if (!Array.isArray(APP_CONFIG.imeiDatabase[storeName])) APP_CONFIG.imeiDatabase[storeName] = [];
         const list = APP_CONFIG.imeiDatabase[storeName];
-        const nextPos = list.filter(d => String(d.mesa || '') === mesa).length + 1;
+        const sameMesa = list.filter(d => normalizeString(d.mesa || 'Mesa 1') === normalizeString(mesa));
+        const nextPos = sameMesa.reduce((mx, d) => Math.max(mx, parseInt(d.posicion, 10) || 0), 0) + 1;
 
         list.push({
             id: 'ADD_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
