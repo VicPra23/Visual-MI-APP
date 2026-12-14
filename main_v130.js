@@ -68,7 +68,7 @@ window.ensureStoresImeiDataLoaded = function() {
             return;
         }
         const script = document.createElement('script');
-        script.src = 'stores_imei_real.js?v=252';
+        script.src = 'stores_imei_real.js?v=253';
         script.async = true;
         script.onload = () => resolve(window.REAL_STORES_DATA || null);
         script.onerror = (err) => {
@@ -9419,10 +9419,15 @@ window.getFurnitureGroupInfo = function(rawMesa) {
         return { groupKey: `Mesa ${n}`, unitKey: `mesa:${n}`, kind: 'mesa', sortKey: [0, n] };
     }
     if (lower.startsWith('columna')) {
-        return { groupKey: 'Columnas', unitKey: 'columna', kind: 'columna', sortKey: [1, 0] };
+        const colMatch = clean.match(/columna\s*(\d+)/i);
+        const cNum = colMatch ? (parseInt(colMatch[1], 10) || 1) : 1;
+        return { groupKey: 'Columnas', unitKey: `col:${cNum}`, kind: 'columna', sortKey: [1, 0] };
     }
     if (lower.startsWith('wall')) {
-        return { groupKey: 'Wall', unitKey: 'wall', kind: 'wall', sortKey: [2, 0] };
+        const isEsp = /^wall\s+especial\b/i.test(clean);
+        const wMatch = clean.match(/wall\s*(\d+)/i);
+        const wKey = isEsp ? 'especial' : (wMatch ? (parseInt(wMatch[1], 10) || 1) : 1);
+        return { groupKey: 'Wall', unitKey: `wall:${wKey}`, kind: 'wall', sortKey: [2, 0] };
     }
     return { groupKey: clean, unitKey: `other:${lower}`, kind: 'other', sortKey: [3, 0] };
 };
