@@ -2137,10 +2137,93 @@ function ensureLdusStockSheet(ss) {
     sheet = ss.insertSheet('LDUS DUMMY STOCK');
     sheet.appendRow([
       'Retailer', 'StoreCode', 'Tienda', 'Nº mesas', 'Mesa', 'Producto (listado)',
-      'IMEI', 'Estado', 'Otros IMEI (unidades adicionales)', 'Observación'
+      'IMEI', 'Estado', 'Otros IMEI (unidades adicionales)', 'Observación',
+      'Tipo Acción', 'Usuario Modificación', 'Fecha Modificación'
     ]);
+  } else {
+    ensureLdusAuditHeaders(sheet);
   }
   return sheet;
+}
+
+function ensureLdusAuditHeaders(sheet) {
+  if (!sheet) return;
+  const headerRange = sheet.getRange(1, 11, 1, 3);
+  const vals = headerRange.getValues()[0];
+  if (!vals[0] && !vals[1] && !vals[2]) {
+    headerRange.setValues([['Tipo Acción', 'Usuario Modificación', 'Fecha Modificación']]);
+  }
+}
+
+function getLastRealStockRow(fastValues) {
+  if (!Array.isArray(fastValues) || fastValues.length === 0) return 1;
+  for (let i = fastValues.length - 1; i >= 1; i--) {
+    const row = fastValues[i];
+    if (!row) continue;
+    for (let c = 0; c < 10; c++) {
+      if (row[c] !== '' && row[c] !== null && row[c] !== undefined) {
+        return i + 1;
+      }
+    }
+  }
+  return 1;
+}
+
+function normalizePlainImei(val) {
+  if (val === null || val === undefined || val === '') return '';
+  if (typeof val === 'number' && isFinite(val)) {
+    return Math.round(val).toFixed(0);
+  }
+  const s = String(val).trim();
+  if (/^\d+\.0+$/.test(s)) return s.replace(/\.0+$/, '');
+  return s;
+}
+
+function setPlainTextCell(sheet, row, col, val) {
+  const txt = (val === null || val === undefined) ? '' : String(val);
+  sheet.getRange(row, col).setNumberFormat('@').setValue(txt);
+}
+
+function _ensureAuditSheet(ss) {
+  let auditSheet = getSheetDefensive(ss, 'Registro_Feishu_IMEIs');
+  if (!auditSheet) {
+    auditSheet = ss.insertSheet('Registro_Feishu_IMEIs');
+    auditSheet.appendRow([
+      'Fecha/Hora', 'Retailer', 'StoreCode', 'Tienda', 'Mesa', 'Posición',
+      'Modelo', 'Código', 'IMEI', 'Tipología', 'Acción', 'Motivo',
+      'Modelo Anterior', 'IMEI Anterior', 'Observaciones', 'Usuario', 'Fila Hoja'
+    ]);
+  }
+  return auditSheet;
+}
+
+function appendAuditImeiRow(ss, rowArray) {
+  const auditSheet = _ensureAuditSheet(ss);
+  const nextRow = Math.max(2, auditSheet.getLastRow() + 1);
+  const normalized = rowArray.slice(0, 17);
+  while (normalized.length < 17) normalized.push('');
+  normalized[8] = normalizePlainImei(normalized[8]);
+  normalized[13] = normalizePlainImei(normalized[13]);
+  auditSheet.getRange(nextRow, 9).setNumberFormat('@');
+  auditSheet.getRange(nextRow, 14).setNumberFormat('@');
+  auditSheet.getRange(nextRow, 1, 1, 17).setValues([normalized]);
+  return nextRow;
+}
+
+function appendAuditImeiRows(ss, rowsArray) {
+  if (!Array.isArray(rowsArray) || rowsArray.length === 0) return;
+  const auditSheet = _ensureAuditSheet(ss);
+  const startRow = Math.max(2, auditSheet.getLastRow() + 1);
+  const normalizedRows = rowsArray.map(r => {
+    const out = r.slice(0, 17);
+    while (out.length < 17) out.push('');
+    out[8] = normalizePlainImei(out[8]);
+    out[13] = normalizePlainImei(out[13]);
+    return out;
+  });
+  auditSheet.getRange(startRow, 9, normalizedRows.length, 1).setNumberFormat('@');
+  auditSheet.getRange(startRow, 14, normalizedRows.length, 1).setNumberFormat('@');
+  auditSheet.getRange(startRow, 1, normalizedRows.length, 17).setValues(normalizedRows);
 }
 
 function getDevolucionesSheet(ss) {
@@ -2175,41 +2258,43 @@ function formatFechaCheck(d) {
   return dd + '/' + mm + '/' + yyyy;
 }
 
-function _findVerifiedStockRow(fastValues, expectedRow, targetStore, targetMesa, targetMod, targetImei) {
+function _findVerifiedStockRow(fastValues, expectedRow, targetStore, targetMesa, targetMod, targetImei, altMod) {
   const sTarget = normalizeAuthStr(targetStore);
   const mTarget = normalizeAuthStr(targetMesa);
   const modTarget = normalizeAuthStr(targetMod);
-  const imeiTarget = String(targetImei || '').trim().toLowerCase();
+  const altModTarget = normalizeAuthStr(altMod);
+  const imeiTarget = normalizePlainImei(targetImei).toLowerCase();
 
-  const rowMatches = (r, checkMesa) => {
+  const rowMatches = (r, checkMesa, allowAltMod) => {
     if (!r) return false;
     const rRms = normalizeAuthStr(r[1]);
     const rTienda = normalizeAuthStr(r[2]);
     const rMesa = normalizeAuthStr(r[4]);
     const rMod = normalizeAuthStr(r[5]);
-    const rImei = String(r[6] || '').trim().toLowerCase();
+    const rImei = normalizePlainImei(r[6]).toLowerCase();
 
     const storeOk = !sTarget || rRms === sTarget || rTienda === sTarget;
     const mesaOk = !checkMesa || !mTarget || rMesa === mTarget;
-    const modOrImeiOk = (modTarget && rMod === modTarget) || (imeiTarget && rImei === imeiTarget) || (!modTarget && !imeiTarget);
+    const modMatches = Boolean(modTarget && rMod === modTarget) || Boolean(allowAltMod && altModTarget && rMod === altModTarget);
+    const modOrImeiOk = modMatches || (imeiTarget && rImei === imeiTarget) || (!modTarget && !altModTarget && !imeiTarget);
     return storeOk && mesaOk && modOrImeiOk;
   };
 
   if (expectedRow >= 2 && expectedRow <= fastValues.length) {
-    if (rowMatches(fastValues[expectedRow - 1], false)) {
+    if (rowMatches(fastValues[expectedRow - 1], false, true)) {
       return expectedRow;
     }
   }
 
   // Fallback por contenido completo si las filas se desplazaron o excelRow está obsoleto
   for (let i = 1; i < fastValues.length; i++) {
-    if (rowMatches(fastValues[i], true)) {
+    if (rowMatches(fastValues[i], true, false)) {
       return i + 1;
     }
   }
   if (mTarget) {
     for (let i = 1; i < fastValues.length; i++) {
-      if (rowMatches(fastValues[i], false)) {
+      if (rowMatches(fastValues[i], false, false)) {
         return i + 1;
       }
     }
@@ -2329,6 +2414,8 @@ function handleReportTerminalChange(ss, data, session) {
       }
     }
     const fechaCheckStr = formatFechaCheck(data.fechaCheck || data.fecha);
+    const retiredTip = data.tipoProducto || 'LDU';
+    const newTip = data.isDummy ? 'Dummy' : (data.nuevaTipologia || 'LDU');
 
     // 1. REGISTRAR DEVOLUCIÓN EN LA PESTAÑA 'DEVOLUCIONES'
     const sheetDev = ensureDevolucionesSheet(ss);
@@ -2338,12 +2425,13 @@ function handleReportTerminalChange(ss, data, session) {
       data.tienda || '',
       data.dispositivoRetirado || data.modeloAnterior || data.modelo || '',
       fechaCheckStr,
-      data.imeiRetirado !== undefined ? String(data.imeiRetirado) : (data.imeiAnterior !== undefined ? String(data.imeiAnterior) : ''),
+      data.imeiRetirado !== undefined ? normalizePlainImei(data.imeiRetirado) : (data.imeiAnterior !== undefined ? normalizePlainImei(data.imeiAnterior) : ''),
       data.motivo || data.estado || 'Cambio de terminal',
       data.mueble || data.mesa || 'Mesa 1',
       data.devolucionesFF || data.usuario || 'Field Force',
-      data.tipoProducto || (data.isDummy ? 'Dummy' : 'LDU')
+      retiredTip
     ];
+    sheetDev.getRange(sheetDev.getLastRow() + 1, 6).setNumberFormat('@');
     sheetDev.appendRow(devRow);
 
     // 2. ACTUALIZAR PUESTO EN LA PESTAÑA 'LDUS DUMMY STOCK'
@@ -2353,7 +2441,7 @@ function handleReportTerminalChange(ss, data, session) {
     const targetStore = String(data.storeCode || data.rms || data.tienda || '').trim().toLowerCase();
     const targetMesa = String(data.mueble || data.mesa || '').trim().toLowerCase();
     const targetModRet = String(data.dispositivoRetirado || data.modeloAnterior || data.modelo || '').trim().toLowerCase();
-    const targetImei = String(data.imeiRetirado !== undefined ? data.imeiRetirado : (data.imeiAnterior || '')).trim();
+    const targetImei = normalizePlainImei(data.imeiRetirado !== undefined ? data.imeiRetirado : (data.imeiAnterior || ''));
 
     // Comprobar si targetRow apunta exactamente a la tienda y modelo/imei esperado
     let isRowDirectMatch = false;
@@ -2362,7 +2450,7 @@ function handleReportTerminalChange(ss, data, session) {
       const rRms = String(r[1] || '').trim().toLowerCase();
       const rTienda = String(r[2] || '').trim().toLowerCase();
       const rMod = String(r[5] || '').trim().toLowerCase();
-      const rImei = String(r[6] || '').trim();
+      const rImei = normalizePlainImei(r[6]);
 
       if ((!targetStore || rRms === targetStore || rTienda === targetStore) &&
           (!targetModRet || rMod === targetModRet || (targetImei && rImei === targetImei))) {
@@ -2378,7 +2466,7 @@ function handleReportTerminalChange(ss, data, session) {
         const rTienda = String(fastValues[i][2] || '').trim().toLowerCase();
         const rMesa = String(fastValues[i][4] || '').trim().toLowerCase();
         const rMod = String(fastValues[i][5] || '').trim().toLowerCase();
-        const rImei = String(fastValues[i][6] || '').trim();
+        const rImei = normalizePlainImei(fastValues[i][6]);
 
         const matchesStore = !targetStore || rRms === targetStore || rTienda === targetStore;
         const matchesMesa = !targetMesa || rMesa === targetMesa;
@@ -2397,7 +2485,7 @@ function handleReportTerminalChange(ss, data, session) {
                              String(data.tipoAccion || data.motivo || '').toLowerCase().includes('devoluc') || 
                              !data.nuevoModelo;
 
-    const newImeiClean = data.isDummy ? '' : (data.nuevoImei !== undefined ? String(data.nuevoImei).trim() : '');
+    const newImeiClean = data.isDummy ? '' : (data.nuevoImei !== undefined ? normalizePlainImei(data.nuevoImei) : '');
     const newEstado = data.isDummy ? 'Maqueta dummy' : (newImeiClean ? 'Disponible en tienda' : 'Sin asignar');
     const obsTexto = (data.observaciones ? data.observaciones + ' · ' : '') + 
       `Sustitución ${fechaCheckStr}. Retirado a DEVOLUCIONES: ${data.dispositivoRetirado || ''} [${data.imeiRetirado || 'Sin IMEI'}]`;
@@ -2417,22 +2505,19 @@ function handleReportTerminalChange(ss, data, session) {
         if (data.nuevoModelo) {
           sheetStock.getRange(targetRow, 6).setValue(String(data.nuevoModelo));
         }
-        sheetStock.getRange(targetRow, 7).setValue(newImeiClean);
+        setPlainTextCell(sheetStock, targetRow, 7, newImeiClean);
         sheetStock.getRange(targetRow, 8).setValue(newEstado);
         sheetStock.getRange(targetRow, 9).setValue(''); // Limpiar "Otros IMEI" del terminal anterior
         sheetStock.getRange(targetRow, 10).setValue(obsTexto);
-
-        if (sheetStock.getLastColumn() >= 13) {
-          sheetStock.getRange(targetRow, 11).setValue(actionLabel);
-          sheetStock.getRange(targetRow, 12).setValue(actorUser);
-          sheetStock.getRange(targetRow, 13).setValue(new Date());
-        }
+        sheetStock.getRange(targetRow, 11, 1, 3).setValues([[actionLabel, actorUser, new Date()]]);
         stockUpdated = true;
       }
     } else if (!isDevolucionPura && data.nuevoModelo) {
-      // Si no existía fila previa en LDUS DUMMY STOCK, insertar automáticamente la fila del nuevo terminal
+      // Si no existía fila previa en LDUS DUMMY STOCK, insertar automáticamente en la última fila real
       const storeMeta = _resolveStoreMetaFromMaster(ss, data.tienda, data.storeCode || data.rms);
-      sheetStock.appendRow([
+      targetRow = getLastRealStockRow(fastValues) + 1;
+      sheetStock.getRange(targetRow, 7).setNumberFormat('@');
+      sheetStock.getRange(targetRow, 1, 1, 13).setValues([[
         data.retailer || data.cuenta || storeMeta.cuenta || '',
         data.storeCode || data.rms || storeMeta.rms || '',
         data.tienda || storeMeta.nombre || '',
@@ -2446,23 +2531,13 @@ function handleReportTerminalChange(ss, data, session) {
         actionLabel,
         actorUser,
         new Date()
-      ]);
-      targetRow = sheetStock.getLastRow();
+      ]]);
       stockUpdated = true;
       stockInserted = true;
     }
 
     // 3. AUDITORÍA EN 'Registro_Feishu_IMEIs'
-    let auditSheet = getSheetDefensive(ss, 'Registro_Feishu_IMEIs');
-    if (!auditSheet) {
-      auditSheet = ss.insertSheet('Registro_Feishu_IMEIs');
-      auditSheet.appendRow([
-        'Fecha/Hora', 'Retailer', 'StoreCode', 'Tienda', 'Mesa', 'Posición',
-        'Modelo', 'Código', 'IMEI', 'Tipología', 'Acción', 'Motivo',
-        'Modelo Anterior', 'IMEI Anterior', 'Observaciones', 'Usuario', 'Fila Hoja'
-      ]);
-    }
-    auditSheet.appendRow([
+    appendAuditImeiRow(ss, [
       new Date().toISOString(),
       data.retailer || data.cuenta || '',
       data.storeCode || data.rms || '',
@@ -2472,7 +2547,7 @@ function handleReportTerminalChange(ss, data, session) {
       data.nuevoModelo || '',
       data.codigo || '',
       newImeiClean,
-      data.tipoProducto || (data.isDummy ? 'Dummy' : 'LDU'),
+      newTip,
       actionLabel,
       data.motivo || 'Cambio de terminal',
       data.dispositivoRetirado || data.modeloAnterior || '',
@@ -2539,19 +2614,22 @@ function handleAddLdusStockDevice(ss, data, session) {
     }
 
     const sheet = ensureLdusStockSheet(ss);
+    const fastValues = getFastValues(sheet);
     const meta = _resolveStoreMetaFromMaster(ss, tienda, data.rms || data.storeCode);
     const retailer = data.retailer || data.cuenta || meta.cuenta || '';
     const storeCode = data.storeCode || data.rms || meta.rms || '';
     const numMesas = Number(data.numMesas || meta.numMesas || 1);
     const mesa = String(data.mesa || data.mueble || 'Mesa 1').trim();
     const isDummy = Boolean(data.isDummy || String(data.tipologia || '').toLowerCase().includes('dummy'));
-    const imei = isDummy ? '' : String(data.imei || '').trim();
+    const imei = isDummy ? '' : normalizePlainImei(data.imei || '');
     const estado = isDummy ? 'Maqueta dummy' : (imei ? 'Disponible en tienda' : 'Sin asignar');
     const observacion = String(data.observaciones || data.observacionCambio || '').trim();
     const tipoAccion = String(data.tipoAccion || 'Alta nueva implantación').trim();
     const actor = (session && session.email) || data.usuario || '';
 
-    sheet.appendRow([
+    const newRow = getLastRealStockRow(fastValues) + 1;
+    sheet.getRange(newRow, 7).setNumberFormat('@');
+    sheet.getRange(newRow, 1, 1, 13).setValues([[
       retailer,
       storeCode,
       meta.nombre || tienda,
@@ -2565,20 +2643,9 @@ function handleAddLdusStockDevice(ss, data, session) {
       tipoAccion,
       actor,
       new Date()
-    ]);
-    SpreadsheetApp.flush();
-    const newRow = sheet.getLastRow();
+    ]]);
 
-    let auditSheet = getSheetDefensive(ss, 'Registro_Feishu_IMEIs');
-    if (!auditSheet) {
-      auditSheet = ss.insertSheet('Registro_Feishu_IMEIs');
-      auditSheet.appendRow([
-        'Fecha/Hora', 'Retailer', 'StoreCode', 'Tienda', 'Mesa', 'Posición',
-        'Modelo', 'Código', 'IMEI', 'Tipología', 'Acción', 'Motivo',
-        'Modelo Anterior', 'IMEI Anterior', 'Observaciones', 'Usuario', 'Fila Hoja'
-      ]);
-    }
-    auditSheet.appendRow([
+    appendAuditImeiRow(ss, [
       data.timestamp || new Date().toISOString(),
       retailer,
       storeCode,
@@ -2630,13 +2697,14 @@ function handleUpdateFeishuImei(ss, data, session) {
       data.rms || data.storeCode || data.tienda || '',
       data.mesa || '',
       data.modeloAnterior || data.modelo || '',
-      data.imeiAnterior || ''
+      data.imeiAnterior || '',
+      data.modelo || ''
     );
 
     let cloudUpdated = false;
     let inserted = false;
     const isDummyRow = Boolean(data.isDummy || String(data.tipologia || '').toLowerCase().includes('dummy'));
-    const imeiVal = isDummyRow ? '' : (data.imei !== undefined ? String(data.imei) : '');
+    const imeiVal = isDummyRow ? '' : (data.imei !== undefined ? normalizePlainImei(data.imei) : '');
     const estadoVal = data.estado || (isDummyRow ? 'Maqueta dummy' : (imeiVal ? 'Disponible en tienda' : 'Sin asignar'));
     const actorUser = (session && session.email) || data.usuario || '';
 
@@ -2645,24 +2713,22 @@ function handleUpdateFeishuImei(ss, data, session) {
       if (data.modelo) {
         sheet.getRange(targetRow, 6).setValue(String(data.modelo));
       }
-      // Col G (7): IMEI
-      sheet.getRange(targetRow, 7).setValue(imeiVal);
+      // Col G (7): IMEI como texto plano
+      setPlainTextCell(sheet, targetRow, 7, imeiVal);
       // Col H (8): Estado
       sheet.getRange(targetRow, 8).setValue(estadoVal);
       // Col J (10): Observación
       if (data.observacionCambio || data.observaciones) {
         sheet.getRange(targetRow, 10).setValue(String(data.observacionCambio || data.observaciones));
       }
-      if (sheet.getLastColumn() >= 13) {
-        sheet.getRange(targetRow, 11).setValue(data.tipoAccion || 'Asignación IMEI');
-        sheet.getRange(targetRow, 12).setValue(actorUser);
-        sheet.getRange(targetRow, 13).setValue(new Date());
-      }
+      sheet.getRange(targetRow, 11, 1, 3).setValues([[data.tipoAccion || 'Asignación IMEI', actorUser, new Date()]]);
       cloudUpdated = true;
     } else if (data.modelo && (data.tienda || data.storeName)) {
-      // Si la fila no existía aún en LDUS DUMMY STOCK, crearla automáticamente
+      // Si la fila no existía aún en LDUS DUMMY STOCK, crearla automáticamente en la última fila real
       const meta = _resolveStoreMetaFromMaster(ss, data.tienda || data.storeName, data.rms || data.storeCode);
-      sheet.appendRow([
+      targetRow = getLastRealStockRow(fastValues) + 1;
+      sheet.getRange(targetRow, 7).setNumberFormat('@');
+      sheet.getRange(targetRow, 1, 1, 13).setValues([[
         data.cuenta || data.retailer || meta.cuenta || '',
         data.rms || data.storeCode || meta.rms || '',
         meta.nombre || data.tienda || data.storeName || '',
@@ -2676,10 +2742,17 @@ function handleUpdateFeishuImei(ss, data, session) {
         data.tipoAccion || 'Alta nueva implantación',
         actorUser,
         new Date()
-      ]);
-      targetRow = sheet.getLastRow();
+      ]]);
       cloudUpdated = true;
       inserted = true;
+    }
+
+    if (!cloudUpdated) {
+      return {
+        success: false,
+        cloudUpdated: false,
+        message: 'No se pudo localizar ni crear la fila en LDUS DUMMY STOCK; cambio no registrado.'
+      };
     }
 
     // Si es un cambio de modelo o rotura con sustitución, registrar la devolución sin liberar el lock ni borrar la fila actualizada
@@ -2702,17 +2775,8 @@ function handleUpdateFeishuImei(ss, data, session) {
       }
     }
 
-    // 2. Registro histórico de auditoría en 'Registro_Feishu_IMEIs'
-    let auditSheet = getSheetDefensive(ss, 'Registro_Feishu_IMEIs');
-    if (!auditSheet) {
-      auditSheet = ss.insertSheet('Registro_Feishu_IMEIs');
-      auditSheet.appendRow([
-        'Fecha/Hora', 'Retailer', 'StoreCode', 'Tienda', 'Mesa', 'Posición',
-        'Modelo', 'Código', 'IMEI', 'Tipología', 'Acción', 'Motivo',
-        'Modelo Anterior', 'IMEI Anterior', 'Observaciones', 'Usuario', 'Fila Hoja'
-      ]);
-    }
-    auditSheet.appendRow([
+    // 2. Registro histórico de auditoría en 'Registro_Feishu_IMEIs' (solo si LDUS DUMMY STOCK quedó actualizado)
+    appendAuditImeiRow(ss, [
       data.timestamp || new Date().toISOString(),
       data.cuenta || data.retailer || '',
       data.rms || data.storeCode || '',
@@ -2721,14 +2785,14 @@ function handleUpdateFeishuImei(ss, data, session) {
       data.posicion || '',
       data.modelo || '',
       data.codigo || '',
-      data.imei || '',
-      data.tipologia || '',
+      imeiVal,
+      isDummyRow ? 'Dummy' : (data.tipologia || 'LDU'),
       data.tipoAccion || '',
       data.motivoCambio || '',
       data.modeloAnterior || '',
       data.imeiAnterior || '',
       data.observacionCambio || data.observaciones || '',
-      data.usuario || '',
+      actorUser,
       targetRow || ''
     ]);
 
@@ -2739,9 +2803,7 @@ function handleUpdateFeishuImei(ss, data, session) {
       row: targetRow,
       message: inserted
         ? `Nuevo terminal añadido en Google Sheets (LDUS DUMMY STOCK, Fila ${targetRow})`
-        : (cloudUpdated 
-          ? `Guardado directamente en Google Sheets (LDUS DUMMY STOCK, Fila ${targetRow})`
-          : 'Registrado en el historial de la nube.')
+        : `Guardado directamente en Google Sheets (LDUS DUMMY STOCK, Fila ${targetRow})`
     };
   } catch (err) {
     return { success: false, message: 'Error al guardar en Google Sheets: ' + err.toString() };
@@ -2772,108 +2834,131 @@ function handleBulkUpdateFeishuImeis(ss, data, session) {
 
     const sheet = ensureLdusStockSheet(ss);
     const fastValues = getFastValues(sheet);
-    const lastRow = sheet.getLastRow();
-    const lastCol = sheet.getLastColumn();
+    let nextInsertRow = getLastRealStockRow(fastValues) + 1;
     let updatedCount = 0;
     const failedItems = [];
+    const updatedRows = [];
+    const appliedAuditRows = [];
 
     // Actualización de celdas en LDUS DUMMY STOCK revalidando tienda/modelo/IMEI antes de escribir
     items.forEach((item, idx) => {
       const targetStore = item.rms || item.storeCode || item.tienda || '';
       const targetMod = item.modeloAnterior || item.modelo || '';
-      const row = _findVerifiedStockRow(
+      let row = _findVerifiedStockRow(
         fastValues,
         Number(item.excelRow || item.row || 0),
         targetStore,
         item.mesa || '',
         targetMod,
-        item.imeiAnterior || ''
+        item.imeiAnterior || '',
+        item.modelo || ''
       );
-      if (row >= 2 && row <= lastRow) {
+
+      const isDummyRow = Boolean(item.isDummy || String(item.tipologia || '').toLowerCase().includes('dummy'));
+      const imeiVal = isDummyRow ? '' : (item.imei !== undefined ? normalizePlainImei(item.imei) : '');
+      const estadoVal = item.estado || (isDummyRow ? 'Maqueta dummy' : (imeiVal ? 'Disponible en tienda' : 'Sin asignar'));
+      const actorUser = (session && session.email) || item.usuario || data.usuario || '';
+      const obsVal = String(item.observacionCambio || item.observaciones || '');
+      const actionVal = item.tipoAccion || 'Asignación IMEI';
+      let wasInserted = false;
+
+      if (row >= 2 && row <= fastValues.length) {
         if (item.modelo) {
           sheet.getRange(row, 6).setValue(String(item.modelo));
           if (fastValues[row - 1]) fastValues[row - 1][5] = String(item.modelo);
         }
-        const imeiVal = item.imei !== undefined ? String(item.imei) : '';
-        sheet.getRange(row, 7).setValue(imeiVal);
+        setPlainTextCell(sheet, row, 7, imeiVal);
         if (fastValues[row - 1]) fastValues[row - 1][6] = imeiVal;
 
-        sheet.getRange(row, 8).setValue(item.estado || (item.isDummy ? 'Maqueta dummy' : 'Disponible en tienda'));
-        if (item.observacionCambio || item.observaciones) {
-          sheet.getRange(row, 10).setValue(String(item.observacionCambio || item.observaciones));
+        sheet.getRange(row, 8).setValue(estadoVal);
+        if (obsVal) {
+          sheet.getRange(row, 10).setValue(obsVal);
         }
-        if (lastCol >= 13) {
-          sheet.getRange(row, 11).setValue(item.tipoAccion || 'Asignación IMEI');
-          sheet.getRange(row, 12).setValue((session && session.email) || item.usuario || data.usuario || '');
-          sheet.getRange(row, 13).setValue(new Date());
-        }
+        sheet.getRange(row, 11, 1, 3).setValues([[actionVal, actorUser, new Date()]]);
         updatedCount++;
-
-        // Registrar devolución sin liberar el ScriptLock exterior ni borrar la fila actualizada
-        if (item.tipoAccion === 'Cambio de modelo' || item.modeloAnterior) {
-          try {
-            _recordDevolucionInternal(ss, {
-              retailer: item.cuenta || item.retailer || '',
-              storeCode: item.rms || item.storeCode || '',
-              tienda: item.tienda || '',
-              dispositivo: item.modeloAnterior || item.modelo || '',
-              imei: item.imeiAnterior || '',
-              estado: item.motivoCambio || item.tipoAccion || 'Cambio de modelo',
-              mueble: item.mesa || 'Mesa 1',
-              devolucionesFF: (session && session.email) || item.usuario || data.usuario || 'Field Force',
-              tipoProducto: item.tipologia || (item.isDummy ? 'Dummy' : 'LDU'),
-              fechaCheck: item.fecha || ''
-            }, { deleteFromStock: false });
-          } catch (e) {
-            console.warn('Error registrando devolución en lote (item ' + idx + '):', e);
-            failedItems.push({ index: idx, tienda: item.tienda || '', modelo: item.modelo || '', error: e.toString() });
-          }
-        }
+      } else if (item.modelo && (item.tienda || item.storeName)) {
+        const meta = _resolveStoreMetaFromMaster(ss, item.tienda || item.storeName, item.rms || item.storeCode);
+        row = nextInsertRow++;
+        const newRowArr = [
+          item.cuenta || item.retailer || meta.cuenta || '',
+          item.rms || item.storeCode || meta.rms || '',
+          meta.nombre || item.tienda || item.storeName || '',
+          Number(item.numMesas || meta.numMesas || 1),
+          item.mesa || 'Mesa 1',
+          String(item.modelo),
+          imeiVal,
+          estadoVal,
+          '',
+          obsVal,
+          actionVal,
+          actorUser,
+          new Date()
+        ];
+        sheet.getRange(row, 7).setNumberFormat('@');
+        sheet.getRange(row, 1, 1, 13).setValues([newRowArr]);
+        while (fastValues.length < row - 1) fastValues.push([]);
+        fastValues[row - 1] = newRowArr;
+        updatedCount++;
+        wasInserted = true;
       } else {
         failedItems.push({ index: idx, tienda: item.tienda || '', modelo: item.modelo || '', error: 'Fila no localizada o no coincide en hoja' });
+        return;
+      }
+
+      updatedRows.push({ index: idx, row: row, inserted: wasInserted });
+      appliedAuditRows.push([
+        item.timestamp || item.fecha || new Date().toISOString(),
+        item.cuenta || item.retailer || '',
+        item.rms || item.storeCode || '',
+        item.tienda || item.storeName || '',
+        item.mesa || '',
+        item.posicion || '',
+        item.modelo || '',
+        item.codigo || '',
+        imeiVal,
+        isDummyRow ? 'Dummy' : (item.tipologia || 'LDU'),
+        actionVal,
+        item.motivoCambio || '',
+        item.modeloAnterior || '',
+        item.imeiAnterior || '',
+        obsVal,
+        actorUser,
+        row
+      ]);
+
+      // Registrar devolución sin liberar el ScriptLock exterior ni borrar la fila actualizada
+      if (item.tipoAccion === 'Cambio de modelo' || item.modeloAnterior) {
+        try {
+          _recordDevolucionInternal(ss, {
+            retailer: item.cuenta || item.retailer || '',
+            storeCode: item.rms || item.storeCode || '',
+            tienda: item.tienda || '',
+            dispositivo: item.modeloAnterior || item.modelo || '',
+            imei: item.imeiAnterior || '',
+            estado: item.motivoCambio || item.tipoAccion || 'Cambio de modelo',
+            mueble: item.mesa || 'Mesa 1',
+            devolucionesFF: actorUser || 'Field Force',
+            tipoProducto: item.tipologia || (item.isDummy ? 'Dummy' : 'LDU'),
+            fechaCheck: item.fecha || ''
+          }, { deleteFromStock: false });
+        } catch (e) {
+          console.warn('Error registrando devolución en lote (item ' + idx + '):', e);
+        }
       }
     });
 
-    // Guardado en auditoría
-    let auditSheet = getSheetDefensive(ss, 'Registro_Feishu_IMEIs');
-    if (!auditSheet) {
-      auditSheet = ss.insertSheet('Registro_Feishu_IMEIs');
-      auditSheet.appendRow([
-        'Fecha/Hora', 'Retailer', 'StoreCode', 'Tienda', 'Mesa', 'Posición',
-        'Modelo', 'Código', 'IMEI', 'Tipología', 'Acción', 'Motivo',
-        'Modelo Anterior', 'IMEI Anterior', 'Observaciones', 'Usuario', 'Fila Hoja'
-      ]);
+    // Guardado en auditoría únicamente de filas realmente aplicadas en LDUS DUMMY STOCK
+    if (appliedAuditRows.length > 0) {
+      appendAuditImeiRows(ss, appliedAuditRows);
     }
 
-    const auditRows = items.map(item => [
-      item.timestamp || new Date().toISOString(),
-      item.cuenta || item.retailer || '',
-      item.rms || item.storeCode || '',
-      item.tienda || item.storeName || '',
-      item.mesa || '',
-      item.posicion || '',
-      item.modelo || '',
-      item.codigo || '',
-      item.imei || '',
-      item.tipologia || '',
-      item.tipoAccion || '',
-      item.motivoCambio || '',
-      item.modeloAnterior || '',
-      item.imeiAnterior || '',
-      item.observacionCambio || item.observaciones || '',
-      item.usuario || data.usuario || '',
-      item.excelRow || ''
-    ]);
-
-    const auditLastRow = auditSheet.getLastRow();
-    auditSheet.getRange(auditLastRow + 1, 1, auditRows.length, 17).setValues(auditRows);
-
     return {
-      success: true,
+      success: updatedCount > 0 || failedItems.length === 0,
       count: items.length,
       updatedInSheet: updatedCount,
+      updatedRows: updatedRows,
       failedItems: failedItems,
-      cloudUpdated: true,
+      cloudUpdated: updatedCount > 0,
       message: `Se han actualizado ${updatedCount} de ${items.length} terminales en Google Sheets (LDUS DUMMY STOCK).`
     };
   } catch (err) {
@@ -2934,7 +3019,7 @@ function handleGetFeishuImeis(ss, session) {
           storeMesas[resolvedStoreName] = numMesas;
         }
         const modelo = String(row[5] || '').trim();
-        const imei = String(row[6] || '').trim();
+        const imei = normalizePlainImei(row[6]);
         const estado = String(row[7] || '').trim();
         const observacion = String(row[9] || '').trim();
         const tipoAccion = String(row[10] || '').trim();

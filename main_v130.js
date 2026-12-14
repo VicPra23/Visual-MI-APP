@@ -3,7 +3,7 @@
  */
 
 const APP_CONFIG = {
-    scriptUrl: 'https://script.google.com/macros/s/AKfycbyZVzQNYuHcnAJBH7nJKE6ptVPJ2UecYJACvJFwpCca2Zwwob4qYWTIXkNRPDudMVfTEw/exec',
+    scriptUrl: 'https://script.google.com/macros/s/AKfycbyQ3nEm6k4nxxPeS4HT6bPGxscZvjH2Ab2kxIXbbWF75pYy_Hzk0bzo3TEji341rAMFkQ/exec',
     currentUser: null,
     currentReport: {
         category: '',
@@ -68,7 +68,7 @@ window.ensureStoresImeiDataLoaded = function() {
             return;
         }
         const script = document.createElement('script');
-        script.src = 'stores_imei_real.js?v=240';
+        script.src = 'stores_imei_real.js?v=250';
         script.async = true;
         script.onload = () => resolve(window.REAL_STORES_DATA || null);
         script.onerror = (err) => {
@@ -353,6 +353,7 @@ function ensureAdminStoresHydrated() {
                 'Lightbox Wall': s['Lightbox Wall'] || (s.Wall > 0 ? 'Xiaomi 18 Pro Series' : ''),
                 'Url Guia': s['Url Guia'] || '',
                 'Tipo de mesa': s['Tipo de mesa'] || '',
+                'Tamaño wall': s['Tamaño wall'] || '',
                 gpv: s.gpv || s.usuario || '',
                 usuario: s.usuario || s.gpv || '',
                 area: z,
@@ -388,6 +389,7 @@ function ensureAdminStoresHydrated() {
                 if (!t['Lightbox Wall'] && m['Lightbox Wall']) t['Lightbox Wall'] = m['Lightbox Wall'];
                 if (!t['Url Guia'] && m['Url Guia']) t['Url Guia'] = m['Url Guia'];
                 if (!t['Tipo de mesa'] && m['Tipo de mesa']) t['Tipo de mesa'] = m['Tipo de mesa'];
+                if (!t['Tamaño wall'] && m['Tamaño wall']) t['Tamaño wall'] = m['Tamaño wall'];
             }
 
             const z = window.getStoreAMZone(t);
@@ -931,6 +933,7 @@ window.renderTiendasGrid = function() {
         const valLightboxColumn = getVal('Lightbox Column');
         const valWall = parseFloat(getVal('Wall')) || 0;
         const valLightboxWall = getVal('Lightbox Wall');
+        const valTamanoWall = String(getStr('Tamaño wall') || '').trim();
         const valUrl = getStr('Url Guia');
 
         // No mostrar la tienda si las 3 mtricas son 0
@@ -1032,8 +1035,8 @@ window.renderTiendasGrid = function() {
                       <div style="width: 22px; height: 8px; background: currentColor;"></div>
                     </div>
                     <span style="font-size: 0.8rem; font-weight: bold; margin-top: 4px; color: #7c3aed;">${valWall}</span>
-                    <span style="font-size: 0.65rem; color: #7c3aed; font-weight: 600;">Wall</span>
-                    <div class="subcat-content" style="display: none; font-size: 0.7rem; color: #888; margin-top: 4px; text-align: center; background: #f5f3ff; padding: 4px; border-radius: 4px; border: 1px solid #ddd6fe;">Lightbox Wall<br><b style="color:#6d28d9">${valLightboxWall || 'Xiaomi 18 Pro Series'}</b></div>
+                    <span style="font-size: 0.65rem; color: #7c3aed; font-weight: 600;">Wall${valTamanoWall ? ` · ${escapeHtml(valTamanoWall)}` : ''}</span>
+                    <div class="subcat-content" style="display: none; font-size: 0.7rem; color: #888; margin-top: 4px; text-align: center; background: #f5f3ff; padding: 4px; border-radius: 4px; border: 1px solid #ddd6fe;">${valTamanoWall ? `Tamaño wall: <b style="color:#6d28d9">${escapeHtml(valTamanoWall)}</b><br>` : ''}Lightbox Wall<br><b style="color:#6d28d9">${valLightboxWall || 'Xiaomi 18 Pro Series'}</b></div>
                 </div>
             `;
         }
@@ -8477,7 +8480,8 @@ function computeLiveTiendasFingerprint(tiendas) {
             const m = String(t.Mesa !== undefined ? t.Mesa : '').trim();
             const col = String(t.Columna !== undefined ? t.Columna : '').trim();
             const w = String(t.Wall !== undefined ? t.Wall : '').trim();
-            return `${n}|${c}|${r}|${u}|${a}|${m}|${col}|${w}`;
+            const tw = String(t['Tamaño wall'] !== undefined ? t['Tamaño wall'] : '').trim();
+            return `${n}|${c}|${r}|${u}|${a}|${m}|${col}|${w}|${tw}`;
         })
         .sort()
         .join(';;');
@@ -9468,9 +9472,44 @@ window.renderStoreImeis = function() {
         return;
     }
 
+    // Clasificador de muebles/bloques para ordenar Mesas -> Columnas -> Walls sin mutar dev.mesa
+    const getFurnitureGroupInfo = (rawMesa) => {
+        const clean = String(rawMesa || 'Mesa 1').trim();
+        const lower = clean.toLowerCase();
+        if (/^wall\s+especial\b/i.test(clean)) {
+            return {
+                groupKey: 'Wall especial',
+                unitKey: 'wall:especial',
+                kind: 'wall',
+                sortKey: [2, 99, 0]
+            };
+        }
+        const mMatch = clean.match(/^mesa\s*(\d+)/i);
+        if (mMatch) {
+            const n = parseInt(mMatch[1], 10) || 0;
+            return { groupKey: clean, unitKey: `mesa:${n}`, kind: 'mesa', sortKey: [0, n, 0] };
+        }
+        if (lower.startsWith('columna')) {
+            const colMatch = clean.match(/columna\s*(\d+)/i);
+            const blkMatch = clean.match(/bloque\s*(\d+)/i);
+            const cNum = colMatch ? (parseInt(colMatch[1], 10) || 0) : 0;
+            const bNum = blkMatch ? (parseInt(blkMatch[1], 10) || 0) : 0;
+            return { groupKey: clean, unitKey: `col:${cNum || 1}`, kind: 'columna', sortKey: [1, cNum, bNum] };
+        }
+        if (lower.startsWith('wall')) {
+            const wMatch = clean.match(/wall\s*(\d+)/i);
+            const blkMatch = clean.match(/bloque\s*(\d+)/i);
+            const wNum = wMatch ? (parseInt(wMatch[1], 10) || 0) : 90;
+            const bNum = blkMatch ? (parseInt(blkMatch[1], 10) || 0) : 0;
+            const subOrder = lower.includes('lifestyle') ? 20 + bNum : (lower.includes('conectividad') ? 10 + bNum : bNum);
+            return { groupKey: clean, unitKey: `wall:${wMatch ? wNum : clean}`, kind: 'wall', sortKey: [2, wNum, subOrder] };
+        }
+        return { groupKey: clean, unitKey: `other:${lower}`, kind: 'other', sortKey: [3, 0, 0] };
+    };
+
     // Calcular Métricas Globales de la tienda seleccionada
-    const uniqueMesas = [...new Set(storeDevices.map(d => d.mesa))];
-    const totalMesas = uniqueMesas.length;
+    const uniqueUnitKeys = [...new Set(storeDevices.map(d => getFurnitureGroupInfo(d.mesa).unitKey))];
+    const totalMesas = uniqueUnitKeys.length;
     const totalLdus = storeDevices.filter(d => !d.isDummy).length;
     const okLdus = storeDevices.filter(d => !d.isDummy && d.imei && String(d.imei).trim() !== '').length;
     const pendingLdus = totalLdus - okLdus;
@@ -9515,23 +9554,32 @@ window.renderStoreImeis = function() {
         return;
     }
 
-    // Agrupar por Mesa
+    // Agrupar por Mesa / Columna / Wall
     const mesasGrouped = {};
+    const groupMetaMap = {};
     filteredDevices.forEach(d => {
-        const mesaKey = d.mesa || 'Mesa 1';
-        if (!mesasGrouped[mesaKey]) mesasGrouped[mesaKey] = [];
+        const info = getFurnitureGroupInfo(d.mesa);
+        const mesaKey = info.groupKey;
+        if (!mesasGrouped[mesaKey]) {
+            mesasGrouped[mesaKey] = [];
+            groupMetaMap[mesaKey] = info;
+        }
         mesasGrouped[mesaKey].push(d);
     });
 
-    // Ordenar mesas
+    // Ordenar: Mesas -> Columnas -> Walls -> Otros
     const sortedMesaKeys = Object.keys(mesasGrouped).sort((a, b) => {
-        const numA = parseInt(a.replace(/\D/g, '')) || 0;
-        const numB = parseInt(b.replace(/\D/g, '')) || 0;
-        return numA - numB;
+        const ka = groupMetaMap[a].sortKey;
+        const kb = groupMetaMap[b].sortKey;
+        if (ka[0] !== kb[0]) return ka[0] - kb[0];
+        if (ka[1] !== kb[1]) return ka[1] - kb[1];
+        if (ka[2] !== kb[2]) return ka[2] - kb[2];
+        return a.localeCompare(b, 'es');
     });
 
     sortedMesaKeys.forEach(mesaKey => {
         const devicesInMesa = mesasGrouped[mesaKey];
+        const groupKind = groupMetaMap[mesaKey].kind;
         devicesInMesa.sort((a, b) => (parseInt(a.posicion) || 0) - (parseInt(b.posicion) || 0));
 
         const mesaCard = document.createElement('div');
@@ -9541,11 +9589,19 @@ window.renderStoreImeis = function() {
         const mesaDummies = devicesInMesa.filter(d => d.isDummy).length;
         const mesaPending = devicesInMesa.filter(d => !d.isDummy && (!d.imei || String(d.imei).trim() === '')).length;
 
+        const headerIconHtml = groupKind === 'columna'
+            ? `<i class="fas fa-columns" style="color: #0284c7; font-size: 15px;"></i>`
+            : (groupKind === 'wall'
+                ? `<i class="fas fa-border-all" style="color: #7c3aed; font-size: 15px;"></i>`
+                : `<span style="display:inline-block; width: 18px; height: 13px; border-top: 3px solid var(--mi-orange); border-left: 2px solid var(--mi-orange); border-right: 2px solid var(--mi-orange); border-radius: 2px 2px 0 0;"></span>`);
+
+        const headerAccentColor = groupKind === 'columna' ? '#0369a1' : (groupKind === 'wall' ? '#6d28d9' : '');
+
         let mesaHeaderHtml = `
             <div class="imei-table-header">
-                <h3>
-                    <span style="display:inline-block; width: 18px; height: 13px; border-top: 3px solid var(--mi-orange); border-left: 2px solid var(--mi-orange); border-right: 2px solid var(--mi-orange); border-radius: 2px 2px 0 0;"></span>
-                    ${mesaKey}
+                <h3${headerAccentColor ? ` style="color: ${headerAccentColor};"` : ''}>
+                    ${headerIconHtml}
+                    ${escapeHtml(mesaKey)}
                     <span style="font-size: 11px; font-weight: normal; color: #888;">(${devicesInMesa.length} terminales)</span>
                 </h3>
                 <div style="display: flex; gap: 8px; font-size: 11px;">
@@ -10425,13 +10481,16 @@ window.triggerBackgroundImeiSync = async function(event, forceFull = false) {
             window.showToast(`✅ ¡Base de ${uploaded} terminales replicada atómicamente en Google Sheets!`, 'success');
         } else {
             // Caso B: La pestaña ya existe con datos -> Sincronización bidireccional en segundo plano
-            // Subir cambios locales modificados (deltas)
+            // Subir cambios locales modificados (deltas pendientes sin sincronizar)
+            const modifiedDevices = [];
             const modifiedItems = [];
             const currentUser = APP_CONFIG.currentUser || {};
             Object.keys(db).forEach(storeName => {
                 const devs = db[storeName] || [];
                 devs.forEach(d => {
-                    if ((d.imei && d.imei !== d.imeiOriginal) || (!d._fromLiveSheet && (d.tipoAccion || d.motivoCambio)) || (d.modeloAnterior && d.modelo !== d.modeloAnterior)) {
+                    const imeiChanged = String(d.imei || '').trim() !== String(d.imeiOriginal || '').trim();
+                    if (imeiChanged || Boolean(d._locallyEdited)) {
+                        modifiedDevices.push(d);
                         modifiedItems.push({
                             excelRow: d.excelRow || '',
                             cuenta: d.cuenta || '',
@@ -10467,6 +10526,22 @@ window.triggerBackgroundImeiSync = async function(event, forceFull = false) {
                     if (!bulkRes || !bulkRes.success) {
                         pushFailed = true;
                         window.showToast(`⚠️ Error subiendo cambios locales: ${(bulkRes && (bulkRes.message || bulkRes.error)) || 'Respuesta negativa del servidor'}`, 'error');
+                    } else {
+                        const failedIdx = new Set(Array.isArray(bulkRes.failedItems) ? bulkRes.failedItems.map(f => f.index) : []);
+                        const updatedRowsMap = {};
+                        if (Array.isArray(bulkRes.updatedRows)) {
+                            bulkRes.updatedRows.forEach(ur => { updatedRowsMap[ur.index] = ur.row; });
+                        }
+                        modifiedDevices.forEach((d, idx) => {
+                            if (!failedIdx.has(idx)) {
+                                d.imeiOriginal = d.imei;
+                                d._locallyEdited = false;
+                                d._fromLiveSheet = true;
+                                if (updatedRowsMap[idx]) d.excelRow = updatedRowsMap[idx];
+                            } else {
+                                pushFailed = true;
+                            }
+                        });
                     }
                 } catch (pushErr) {
                     pushFailed = true;
@@ -10690,6 +10765,13 @@ window.saveSingleRowImei = async function(storeName, devId) {
     const btn = document.getElementById(`btn-save-row-${devId}`);
     const newVal = input ? input.value.trim() : (dev.imei || '');
 
+    // Evitar dobles envíos consecutivos (ej. Enter + click/blur o doble clic rápido)
+    window._imeiRowSaving = window._imeiRowSaving || {};
+    const prevSave = window._imeiRowSaving[devId];
+    if (prevSave && (prevSave.inFlight || (prevSave.val === newVal && (Date.now() - prevSave.ts) < 3000))) {
+        return;
+    }
+
     // Si ya tenía un IMEI asignado y se altera, sugerir pop-up con motivo justificado (robo, dañado...)
     if (dev.imeiOriginal && dev.imeiOriginal !== '' && newVal !== dev.imeiOriginal && !dev.tipoAccion) {
         const confirmChange = confirm(`El dispositivo ya tenía el IMEI "${dev.imeiOriginal}". ¿Deseas registrar un motivo formal (Rotura, Robo o Cambio de modelo)?`);
@@ -10701,12 +10783,16 @@ window.saveSingleRowImei = async function(storeName, devId) {
         }
     }
 
+    window._imeiRowSaving[devId] = { inFlight: true, val: newVal, ts: Date.now() };
+    if (btn) btn.disabled = true;
+
     // Guardar nuevo IMEI
     dev.imeiAnterior = (dev.imei && dev.imei !== newVal) ? dev.imei : dev.imeiAnterior;
     dev.imei = newVal;
     if (!dev.imeiOriginal && newVal !== '') {
         dev.imeiOriginal = newVal;
     }
+    dev._locallyEdited = true;
     dev.fechaModificacion = new Date().toISOString().slice(0, 10);
 
     // Persistir localmente de inmediato (deltas ultrarrápidos <1ms)
@@ -10727,18 +10813,25 @@ window.saveSingleRowImei = async function(storeName, devId) {
     }
 
     // Sincronizar en segundo plano con Google Sheets (LDUS DUMMY STOCK)
-    window.syncDeviceToFeishu(dev, storeName).then(res => {
+    try {
+        const res = await window.syncDeviceToFeishu(dev, storeName);
         if (res && res.success) {
-            if (res && res.row && !dev.excelRow) {
+            if (res.row && !dev.excelRow) {
                 dev.excelRow = res.row;
-                saveImeiDbLocally();
             }
+            dev.imeiOriginal = dev.imei;
+            dev._locallyEdited = false;
+            dev._fromLiveSheet = true;
+            saveImeiDbLocally();
             const rowTxt = (res.row || dev.excelRow) ? ` (Celda G${res.row || dev.excelRow})` : '';
             window.showToast(`¡IMEI guardado en Google Sheets${rowTxt}! (${dev.modelo})`, 'success');
         } else {
             window.showToast(`¡Línea guardada localmente! (${dev.modelo})`, 'info');
         }
-    });
+    } finally {
+        window._imeiRowSaving[devId] = { inFlight: false, val: newVal, ts: Date.now() };
+        if (btn) btn.disabled = false;
+    }
 
     if (typeof window.calculateCampaignTotals === 'function') {
         window.calculateCampaignTotals();
@@ -10878,6 +10971,7 @@ window.submitImeiAction = async function(event) {
             fechaCheck: todayFormatted,
             nuevoModelo: isDevolucionAction ? '' : (actionType === 'cambio' ? newModelName : dev.modelo),
             nuevoImei: isDevolucionAction ? '' : newImei,
+            nuevaTipologia: isDevolucionAction ? '' : (isNewModelDummy ? 'Dummy' : 'LDU'),
             observaciones: observaciones,
             isDummy: isDevolucionAction ? false : isNewModelDummy,
             isDevolucion: isDevolucionAction
@@ -10898,8 +10992,8 @@ window.submitImeiAction = async function(event) {
                 APP_CONFIG.imeiDatabase[targetKey] = APP_CONFIG.imeiDatabase[targetKey].filter(d => d.id !== dev.id);
             }
         } else {
-            dev.modeloAnterior = dev.modelo;
-            dev.imeiAnterior = retiredImei;
+            dev.modeloAnterior = '';
+            dev.imeiAnterior = '';
             if (actionType === 'cambio') {
                 dev.modelo = newModelName;
                 dev.isDummy = isNewModelDummy;
@@ -10917,7 +11011,8 @@ window.submitImeiAction = async function(event) {
             dev.motivoCambio = motivoStr;
             dev.observacionCambio = observaciones;
             dev.fechaModificacion = todayFormatted;
-            dev._locallyEdited = true;
+            dev._locallyEdited = false;
+            dev._fromLiveSheet = true;
             if (res.targetRow) dev.excelRow = res.targetRow;
         }
 
@@ -16708,8 +16803,9 @@ window.rebuildImeiDbFromSheetRecords = function(records, storeMesas) {
         const mesaMatch = rawMesa.match(/^(?:mesa\s*)?(\d+)$/i);
         const mesaLabel = mesaMatch ? `Mesa ${mesaMatch[1]}` : rawMesa;
         const mesaNum = mesaLabel.replace(/\D/g, '') || '1';
+        const specialPosMatch = rawMesa.match(/Posici[oó]n\s*(\d+)/i);
         const counterKey = `${storeKey}||${mesaLabel}`;
-        const pos = (mesaPosCounters[counterKey] = (mesaPosCounters[counterKey] || 0) + 1);
+        const pos = specialPosMatch ? parseInt(specialPosMatch[1], 10) : (mesaPosCounters[counterKey] = (mesaPosCounters[counterKey] || 0) + 1);
 
         const isDummy = Boolean(
             rec.isDummy ||
@@ -16984,7 +17080,7 @@ window.saveImeiChanges = async function() {
         const activeStore = tiendaSelect ? tiendaSelect.value : '';
         if (activeStore && APP_CONFIG.imeiDatabase[activeStore]) {
             const list = APP_CONFIG.imeiDatabase[activeStore];
-            const modified = list.filter(d => (d.imei && d.imei !== d.imeiOriginal) || d.tipoAccion);
+            const modified = list.filter(d => (String(d.imei || '').trim() !== String(d.imeiOriginal || '').trim()) || Boolean(d._locallyEdited));
             if (modified.length > 0) {
                 window.showToast(`Sincronizando ${modified.length} terminales con la nube...`, 'info');
                 const storeInfo = (window.REAL_STORES_DATA && window.REAL_STORES_DATA[activeStore]) || {};
@@ -17032,9 +17128,16 @@ window.saveImeiChanges = async function() {
                     });
                     if (res && res.success) {
                         const failedIdxSet = new Set(Array.isArray(res.failedItems) ? res.failedItems.map(f => f.index) : []);
+                        const updatedRowsMap = {};
+                        if (Array.isArray(res.updatedRows)) {
+                            res.updatedRows.forEach(ur => { updatedRowsMap[ur.index] = ur.row; });
+                        }
                         modified.forEach((d, idx) => {
                             if (!failedIdxSet.has(idx)) {
                                 d.imeiOriginal = d.imei;
+                                d._locallyEdited = false;
+                                d._fromLiveSheet = true;
+                                if (updatedRowsMap[idx]) d.excelRow = updatedRowsMap[idx];
                             } else {
                                 cloudSyncedAll = false;
                                 failedCount++;
