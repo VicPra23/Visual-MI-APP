@@ -5101,6 +5101,16 @@ textarea {
     height: 100%;
     box-sizing: border-box;
 }
+.table-counter-row:has(.retail-3d-tray-compact) .retail-3d-tray {
+    flex: 1 1 0 !important;
+    width: auto !important;
+    max-width: none !important;
+}
+.retail-3d-tray-compact {
+    flex: 0 0 92px !important;
+    width: 92px !important;
+    max-width: 92px !important;
+}
 .retail-3d-tray-header {
     font-size: 9px;
     font-weight: 800;

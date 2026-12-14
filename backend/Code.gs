@@ -7,32 +7,95 @@ const CONFIG = {
   DRIVE_FOLDER_ID: "1e5uJurcqaTgDGfgHlp2vKyWmpOFhV_-U",
   LOCK_TIMEOUT: 15000,
   SESSION_TTL_SECONDS: 2592000, // 30 días en PropertiesService
-  CACHE_MAX_TTL_SECONDS: 21600  // Límite máximo documentado de CacheService (6 h)
+  CACHE_MAX_TTL_SECONDS: 21600, // Límite máximo documentado de CacheService (6 h)
+  MAX_ACTIVE_SESSIONS: 200,
+  MAX_SESSIONS_PER_USER: 5
 };
 
-function purgeExpiredSessions() {
-  const propStore = PropertiesService.getScriptProperties();
-  const props = propStore.getProperties();
-  const keys = Object.keys(props);
-  if (keys.length <= 40) return;
-
-  const now = Date.now();
-  keys.forEach(key => {
-    if (key.indexOf('session:') !== 0) return;
-    try {
-      const parsed = JSON.parse(props[key]);
-      if (!parsed || !parsed.expiresAt || now > parsed.expiresAt) {
-        propStore.deleteProperty(key);
-      }
-    } catch (e) {
-      propStore.deleteProperty(key);
+function _evictSessionKeys(propStore, cache, keysToDelete) {
+  if (!Array.isArray(keysToDelete) || keysToDelete.length === 0) return;
+  keysToDelete.forEach(k => {
+    try { propStore.deleteProperty(k); } catch (e) {}
+    if (cache) {
+      try { cache.remove(k); } catch (e) {}
     }
   });
 }
 
-function createSession(user) {
+function purgeExpiredSessions(targetEmailNorm) {
+  const lock = LockService.getScriptLock();
+  const locked = lock.tryLock(5000);
   try {
-    purgeExpiredSessions();
+    const propStore = PropertiesService.getScriptProperties();
+    const cache = CacheService.getScriptCache();
+    const props = propStore.getProperties();
+    const keys = Object.keys(props);
+    const now = Date.now();
+    const activeSessions = [];
+    const expiredKeys = [];
+
+    keys.forEach(key => {
+      if (key.indexOf('session:') !== 0) return;
+      try {
+        const parsed = JSON.parse(props[key]);
+        if (!parsed || !parsed.expiresAt || now > parsed.expiresAt) {
+          expiredKeys.push(key);
+        } else {
+          activeSessions.push({
+            key: key,
+            emailNorm: normalizeAuthStr(parsed.email),
+            expiresAt: Number(parsed.expiresAt) || 0
+          });
+        }
+      } catch (e) {
+        expiredKeys.push(key);
+      }
+    });
+
+    _evictSessionKeys(propStore, cache, expiredKeys);
+
+    const evictedMap = {};
+    const maxPerUser = Math.max(1, Number(CONFIG.MAX_SESSIONS_PER_USER) || 5);
+    if (targetEmailNorm) {
+      const userSessions = activeSessions
+        .filter(s => s.emailNorm === targetEmailNorm)
+        .sort((a, b) => a.expiresAt - b.expiresAt);
+      const excessUser = userSessions.length - (maxPerUser - 1);
+      if (excessUser > 0) {
+        const toDrop = userSessions.slice(0, excessUser).map(s => s.key);
+        toDrop.forEach(k => { evictedMap[k] = true; });
+        _evictSessionKeys(propStore, cache, toDrop);
+      }
+    }
+
+    const maxGlobal = Math.max(10, Number(CONFIG.MAX_ACTIVE_SESSIONS) || 200);
+    const remaining = activeSessions
+      .filter(s => !evictedMap[s.key])
+      .sort((a, b) => a.expiresAt - b.expiresAt);
+    const excessGlobal = remaining.length - (maxGlobal - 1);
+    if (excessGlobal > 0) {
+      _evictSessionKeys(propStore, cache, remaining.slice(0, excessGlobal).map(s => s.key));
+    }
+  } finally {
+    if (locked) {
+      try { lock.releaseLock(); } catch (e) {}
+    }
+  }
+}
+
+function revokeSession(token) {
+  const cleanToken = String(token || '').trim();
+  if (!cleanToken) return false;
+  const key = 'session:' + cleanToken;
+  try { CacheService.getScriptCache().remove(key); } catch (e) {}
+  try { PropertiesService.getScriptProperties().deleteProperty(key); } catch (e) {}
+  return true;
+}
+
+function createSession(user) {
+  const targetEmailNorm = normalizeAuthStr(user && user.email);
+  try {
+    purgeExpiredSessions(targetEmailNorm);
   } catch (e) {
     console.warn('purgeExpiredSessions warning:', e);
   }
@@ -96,24 +159,45 @@ function requireSession(token) {
 function normalizeAuthStr(val) {
   let s = String(val || '').trim().toLowerCase();
   try { s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); } catch (e) {}
-  return s;
+  return s.replace(/\s+/g, ' ').trim();
+}
+
+function matchesIdentity(cellValue, targetNorm) {
+  const target = normalizeAuthStr(targetNorm);
+  if (!cellValue || !target) return false;
+  const parts = String(cellValue).split(/[,;/|]+/);
+  for (let i = 0; i < parts.length; i++) {
+    if (normalizeAuthStr(parts[i]) === target) return true;
+  }
+  return false;
 }
 
 function isAdminSession(session) {
   if (!session) return false;
-  const rol = String(session.rol || '').trim().toUpperCase();
-  const email = String(session.email || '').trim().toUpperCase();
+  const rol = normalizeAuthStr(session.rol);
+  const email = normalizeAuthStr(session.email);
   return (
-    rol === 'ADMIN' ||
-    rol === 'ADMINISTRADOR' ||
-    rol.indexOf('ADMIN') !== -1 ||
-    rol.indexOf('COORDINAD') !== -1 ||
-    rol.indexOf('SUPER') !== -1 ||
-    rol.indexOf('DIRECC') !== -1 ||
-    rol.indexOf('GESTION') !== -1 ||
-    rol.indexOf('JEFE') !== -1 ||
-    email.indexOf('ALICIA') !== -1 ||
-    email.indexOf('MURUZABAL') !== -1
+    rol === 'admin' ||
+    rol === 'administrador' ||
+    rol.indexOf('admin') !== -1 ||
+    rol.indexOf('coordinad') !== -1 ||
+    rol.indexOf('super') !== -1 ||
+    rol.indexOf('direcc') !== -1 ||
+    rol.indexOf('gestion') !== -1 ||
+    rol.indexOf('jefe') !== -1 ||
+    email.indexOf('alicia') !== -1 ||
+    email.indexOf('muruzabal') !== -1
+  );
+}
+
+function isAMSession(session) {
+  if (!session || isAdminSession(session)) return false;
+  const rol = normalizeAuthStr(session.rol);
+  return (
+    rol === 'am' ||
+    rol.indexOf('area manager') !== -1 ||
+    rol.indexOf('manager') !== -1 ||
+    rol.indexOf('responsable') !== -1
   );
 }
 
@@ -132,8 +216,7 @@ function getUserAllowedStoresMap(ss, emailOrSession) {
   const cleanEmail = normalizeAuthStr(rawEmail);
   if (!cleanEmail) return { names: names, rms: rmsSet };
 
-  const rolUpper = String(rawRol || '').trim().toUpperCase();
-  const isAM = !isAdminSession({ email: rawEmail, rol: rolUpper }) && (rolUpper === 'AM' || rolUpper.indexOf('MANAGER') !== -1);
+  const isAM = isAMSession({ email: rawEmail, rol: rawRol });
 
   const storesSheet = getSheetDefensive(ss, 'Tiendas');
   if (!storesSheet) return { names: names, rms: rmsSet };
@@ -145,12 +228,10 @@ function getUserAllowedStoresMap(ss, emailOrSession) {
   sData.forEach(r => {
     const storeRms = normalizeAuthStr(r[0]);
     const storeName = normalizeAuthStr(r[2]);
-    const storeUser = normalizeAuthStr(r[3] || r[4]);
-    const storeAM = normalizeAuthStr(r[12]);
 
     const matches = isAM
-      ? (storeAM === cleanEmail || (storeAM && (storeAM.indexOf(cleanEmail) !== -1 || cleanEmail.indexOf(storeAM) !== -1)))
-      : (storeUser === cleanEmail || (storeUser && (storeUser.indexOf(cleanEmail) !== -1 || cleanEmail.indexOf(storeUser) !== -1)));
+      ? matchesIdentity(r[12], cleanEmail)
+      : matchesIdentity(r[3] || r[4], cleanEmail);
 
     if (matches) {
       if (storeName) names[storeName] = true;
@@ -171,74 +252,21 @@ function isStoreAllowedForUser(allowedMap, tienda, rms) {
 function doGet(e) {
   const callback = e && e.parameter ? e.parameter.callback : null;
   try {
-    const ss = SpreadsheetApp.openById(CONFIG.SS_ID);
     const action = e && e.parameter ? e.parameter.action : '';
 
-    // Única lectura pública permitida sin sesión: lista mínima de usuarios para pantalla de login
-    const isPublicAction = (action === 'getUserList');
-    const session = isPublicAction ? null : requireSession(e.parameter.sessionToken);
-
-    let result;
-    switch (action) {
-      case 'getUserList':
-        result = getUserList(ss);
-        break;
-      case 'getDashboardData':
-        result = getDashboardData(ss, session);
-        break;
-      case 'getLaunches':
-        result = getDataFromSheet(ss, 'Lanzamientos');
-        break;
-      case 'getMaterials':
-        result = getDataFromSheet(ss, 'Materiales');
-        break;
-      case 'getLaunchStatuses':
-        result = getLaunchStatuses(ss, e.parameter.usuario, e.parameter.lanzamiento, session);
-        break;
-      case 'getDiagnostics':
-        requireAdmin(session);
-        result = getDiagnostics(ss);
-        break;
-      case 'getDevices':
-        result = getDataFromSheet(ss, 'Dispositivos');
-        break;
-      case 'getMessagingUsers':
-        result = getMessagingUsers(ss);
-        break;
-      case 'getMessages':
-        result = getUserMessages(ss, e.parameter.email, session);
-        break;
-      case 'getFeishuImeis':
-        result = handleGetFeishuImeis(ss, session);
-        break;
-      case 'getLdusStockStatus':
-        result = handleGetLdusStockStatus(ss);
-        break;
-      case 'getDevoluciones':
-        result = handleGetDevoluciones(ss);
-        break;
-      case 'getLiveTiendas': {
-        const liveRes = getLiveStoresForSession(ss, session);
-        result = {
-          success: true,
-          hasLiveTiendas: liveRes.hasSheet,
-          tiendas: liveRes.stores
-        };
-        break;
-      }
-      default:
-        result = { success: false, message: 'Acción GET no válida' };
+    // Única lectura pública permitida por GET/JSONP: lista mínima de usuarios para pantalla de login.
+    // Todas las operaciones autenticadas deben usar POST para no exponer sessionToken en URL/logs.
+    if (action !== 'getUserList') {
+      return jsonResponse({ success: false, message: 'Usa POST para acciones autenticadas' }, callback);
     }
-    return jsonResponse(result, callback);
+
+    const ss = SpreadsheetApp.openById(CONFIG.SS_ID);
+    return jsonResponse(getUserList(ss), callback);
   } catch (err) {
-    const msg = err && err.message ? err.message : String(err);
-    const isAuthErr = msg.indexOf('Sesión no válida o caducada') !== -1;
-    const payload = {
+    return jsonResponse({
       success: false,
-      message: isAuthErr ? 'Sesión no válida o caducada' : ('Error en doGet: ' + err.toString())
-    };
-    if (isAuthErr) payload.code = 'SESSION_EXPIRED';
-    return jsonResponse(payload, callback);
+      message: 'Error en doGet: ' + err.toString()
+    }, callback);
   }
 }
 
@@ -256,7 +284,7 @@ function doPost(e) {
     }
 
     const ss = SpreadsheetApp.openById(CONFIG.SS_ID);
-    const isOptionalSession = (data.action === 'login');
+    const isOptionalSession = (data.action === 'login' || data.action === 'logout');
     const session = isOptionalSession ? null : requireSession(data.sessionToken);
 
     // Una incidencia nueva siempre entra como Abierta. La transición a
@@ -270,6 +298,9 @@ function doPost(e) {
         if (loginResult.success) loginResult.sessionToken = createSession(loginResult.user);
         return jsonResponse(loginResult);
       }
+      case 'logout':
+        if (data.sessionToken) revokeSession(data.sessionToken);
+        return jsonResponse({ success: true });
       case 'getDashboardData':
         return jsonResponse(getDashboardData(ss, session));
       case 'getLaunches':
@@ -284,9 +315,9 @@ function doPost(e) {
       case 'submitReport':
         return jsonResponse(handleSubmitReport(ss, data, session));
       case 'submitLaunchChecklist':
-        return jsonResponse(handleSubmitLaunchChecklist(ss, data));
+        return jsonResponse(handleSubmitLaunchChecklist(ss, data, session));
       case 'submitCustomLaunchForm':
-        return jsonResponse(handleSubmitCustomLaunchForm(ss, data));
+        return jsonResponse(handleSubmitCustomLaunchForm(ss, data, session));
       case 'uploadFile':
         return jsonResponse(handleFileUpload(data));
       case 'resolveIncident':
@@ -329,7 +360,7 @@ function doPost(e) {
       case 'recordDevolucion':
         return jsonResponse(handleRecordDevolucion(ss, data, session));
       case 'getDevoluciones':
-        return jsonResponse(handleGetDevoluciones(ss));
+        return jsonResponse(handleGetDevoluciones(ss, session));
       case 'getLiveTiendas': {
         const liveRes = getLiveStoresForSession(ss, session);
         return jsonResponse({
@@ -374,13 +405,25 @@ function generateUUID(prefix) {
 }
 
 function getSheetDefensive(ss, name) {
-  const sheets = ss.getSheets();
-  const lowerName = name.toLowerCase().trim();
+  const lowerName = String(name || '').toLowerCase().trim();
+  if (!lowerName) return null;
   let sheet = ss.getSheetByName(name);
   if (sheet) return sheet;
-  sheet = sheets.find(s => {
+
+  const sheets = ss.getSheets();
+  const wantsStaging = lowerName.endsWith('__staging');
+  const candidates = sheets.filter(s => {
     const sName = s.getName().toLowerCase().trim();
-    return sName === lowerName || sName.includes(lowerName) || lowerName.includes(sName);
+    return wantsStaging || !sName.endsWith('__staging');
+  });
+
+  // Priorizar coincidencia exacta insensible a mayúsculas antes del fallback por subcadena
+  sheet = candidates.find(s => s.getName().toLowerCase().trim() === lowerName);
+  if (sheet) return sheet;
+
+  sheet = candidates.find(s => {
+    const sName = s.getName().toLowerCase().trim();
+    return sName.includes(lowerName) || lowerName.includes(sName);
   });
   return sheet || null;
 }
@@ -439,7 +482,7 @@ function getLiveStoresForSession(ss, sessionObj) {
   const headers = sData.shift() || [];
   const isAdmin = isAdminSession(sessionObj);
   const userRole = String((sessionObj && sessionObj.rol) || '').trim().toUpperCase();
-  const isAM = !isAdmin && (userRole === 'AM' || userRole.indexOf('MANAGER') !== -1);
+  const isAM = isAMSession(sessionObj);
   const cleanEmail = normalizeAuthStr((sessionObj && sessionObj.email) || '');
 
   const allByKey = {};
@@ -491,11 +534,9 @@ function getLiveStoresForSession(ss, sessionObj) {
     if (isAdmin) {
       allowed = true;
     } else if (isAM) {
-      const storeAM = normalizeAuthStr(r[12]);
-      allowed = Boolean(storeAM && cleanEmail && (storeAM === cleanEmail || storeAM.indexOf(cleanEmail) !== -1 || cleanEmail.indexOf(storeAM) !== -1));
+      allowed = Boolean(cleanEmail && matchesIdentity(r[12], cleanEmail));
     } else {
-      const storeUser = normalizeAuthStr(r[3] || r[4]);
-      allowed = Boolean(storeUser && cleanEmail && (storeUser === cleanEmail || storeUser.indexOf(cleanEmail) !== -1 || cleanEmail.indexOf(storeUser) !== -1));
+      allowed = Boolean(cleanEmail && matchesIdentity(r[3] || r[4], cleanEmail));
     }
 
     if (allowed) {
@@ -874,8 +915,11 @@ function getDashboardData(ss, sessionOrRol) {
 }
 
 function getLaunchStatuses(ss, usuario, lanzamiento, session) {
+  if (!session || !session.email) {
+    return { success: false, message: 'Sesión no válida o caducada', error: 'Sesión no válida o caducada', code: 'SESSION_EXPIRED' };
+  }
   const statuses = {};
-  const isAdmin = session ? isAdminSession(session) : true;
+  const isAdmin = isAdminSession(session);
   const effectiveUser = (!isAdmin && session && session.email) ? session.email : String(usuario || '').trim();
   const cleanUser = normalizeAuthStr(effectiveUser);
   const cleanLaunch = normalizeAuthStr(lanzamiento);
@@ -1028,7 +1072,10 @@ function handleSubmitReport(ss, data, session) {
     }
   
     // Si encontramos un owner en Tiendas o vino desde frontend, lo usamos. Si no es admin, priorizamos sesión.
-    const isAdmin = !session || isAdminSession(session);
+    if (!session || !session.email) {
+      return { success: false, message: 'Sesión no válida o caducada', error: 'Sesión no válida o caducada', code: 'SESSION_EXPIRED' };
+    }
+    const isAdmin = isAdminSession(session);
     const allowedStores = !isAdmin ? getUserAllowedStoresMap(ss, session) : null;
     if (!isAdmin && !isStoreAllowedForUser(allowedStores, data.tienda, rms)) {
       return { success: false, message: 'No tienes permisos para reportar sobre esta tienda' };
@@ -1247,27 +1294,37 @@ function handleSubmitReport(ss, data, session) {
   }
 }
 
-function handleSubmitCustomLaunchForm(mainSs, data) {
+function handleSubmitCustomLaunchForm(mainSs, data, session) {
+  if (!session || !session.email) {
+    return { success: false, message: 'Sesión no válida o caducada', error: 'Sesión no válida o caducada', code: 'SESSION_EXPIRED' };
+  }
   const lock = LockService.getScriptLock();
   try {
     lock.waitLock(CONFIG.LOCK_TIMEOUT);
-    
-    let targetSsId = '';
-    const cuenta = String(data.cuenta).trim().toUpperCase();
-    if (cuenta === 'ECI') {
-      targetSsId = '1jlKgfjJlA44bbPL-SJGqXrhBk0jiRZiJm277EIIEUXM';
-    } else {
-      targetSsId = '1kbu29XSbzEzKS7TmC4gUwzP-8gpR98rhL2-YzKB-LGs';
+
+    const isAdmin = isAdminSession(session);
+    if (!isAdmin) {
+      const allowedStores = getUserAllowedStoresMap(mainSs, session);
+      if (!isStoreAllowedForUser(allowedStores, data.tienda, data.rms)) {
+        return { success: false, message: 'No tienes permisos para enviar lanzamientos de esta tienda', error: 'No tienes permisos para enviar lanzamientos de esta tienda' };
+      }
+      data = Object.assign({}, data, { usuario: session.email });
     }
-    
+
+    const cuenta = normalizeAuthStr(data.cuenta).toUpperCase();
+    const isEci = (cuenta === 'ECI' || cuenta === 'EL CORTE INGLES');
+    const targetSsId = isEci
+      ? '1jlKgfjJlA44bbPL-SJGqXrhBk0jiRZiJm277EIIEUXM'
+      : '1kbu29XSbzEzKS7TmC4gUwzP-8gpR98rhL2-YzKB-LGs';
+
     const targetSs = SpreadsheetApp.openById(targetSsId);
     const targetSheet = targetSs.getSheets()[0];
     if (!targetSheet) throw new Error("Hoja de respuestas no encontrada en el destino.");
-    
+
     const timestamp = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "dd/MM/yyyy HH:mm:ss");
-    
+
     let rowData = [];
-    if (cuenta === 'ECI' || cuenta === 'EL CORTE INGLES' || cuenta === 'EL CORTE INGLÉS') {
+    if (isEci) {
       rowData = [
         timestamp,
         data.tienda,
@@ -1302,24 +1359,37 @@ function handleSubmitCustomLaunchForm(mainSs, data) {
         data.photos // 13. Sube fotos
       ];
     }
-    
+
     targetSheet.appendRow(rowData);
-    
+
     return { success: true };
   } catch(e) {
-    return { success: false, message: e.message };
+    return { success: false, message: e.message, error: e.message };
   } finally {
     lock.releaseLock();
   }
 }
 
-function handleSubmitLaunchChecklist(ss, data) {
+function handleSubmitLaunchChecklist(ss, data, session) {
+  if (!session || !session.email) {
+    return { success: false, message: 'Sesión no válida o caducada', error: 'Sesión no válida o caducada', code: 'SESSION_EXPIRED' };
+  }
   const lock = LockService.getScriptLock();
   try {
     lock.waitLock(CONFIG.LOCK_TIMEOUT);
+
+    const isAdmin = isAdminSession(session);
+    if (!isAdmin) {
+      const allowedStores = getUserAllowedStoresMap(ss, session);
+      if (!isStoreAllowedForUser(allowedStores, data.tienda, data.rms)) {
+        return { success: false, message: 'No tienes permisos para enviar lanzamientos de esta tienda', error: 'No tienes permisos para enviar lanzamientos de esta tienda' };
+      }
+      data = Object.assign({}, data, { usuario: session.email });
+    }
+
     const valSheet = getSheetDefensive(ss, 'Validaciones de Lanzamiento');
     const incSheet = getSheetDefensive(ss, 'Incidencias Lanzamientos');
-    
+
     // Buscar el dueño (USUARIO) de la Tienda en la hoja 'Tiendas'
     let owner = '';
     const storesSheet = getSheetDefensive(ss, 'Tiendas');
@@ -1331,8 +1401,8 @@ function handleSubmitLaunchChecklist(ss, data) {
         owner = storeRow[3] || ''; // Columna D: USUARIO asignado a la tienda
       }
     }
-    
-    const finalUser = owner || data.usuario || '';
+
+    const finalUser = isAdmin ? (owner || data.usuario || (session && session.email) || '') : session.email;
     
     // 1. Fila para Validaciones de Lanzamiento (9 columnas):
     // ID (0), Fecha (1), Columna C: Usuario (2), Cuenta (3), Tienda (4), Código RMS (5), ¿Instalación OK? (6), Comentario (7), Fotos (8)
@@ -1416,7 +1486,8 @@ function handleFileUpload(data) {
     };
   } catch (e) {
     Logger.log("❌ ERROR en handleFileUpload: " + e.toString());
-    return { success: false, error: e.toString() };
+    const errMsg = e.toString();
+    return { success: false, message: errMsg, error: errMsg };
   }
 }
 
@@ -1512,23 +1583,35 @@ function getDiagnostics(ss) {
 }
 
 function resolveIncident(ss, data, session) {
+  if (!session || !session.email) {
+    return { success: false, message: 'Sesión no válida o caducada', error: 'Sesión no válida o caducada', code: 'SESSION_EXPIRED' };
+  }
   const lock = LockService.getScriptLock();
   try {
     lock.waitLock(15000);
-    
+
     const id = data.id;
     const status = String(data.estado || data.status || 'Solucionado').trim();
-    const sessRol = String(session && session.rol || '').trim().toUpperCase();
-    const sessEmail = String(session && session.email || '').trim().toUpperCase();
-    const isAdmin = sessRol === 'ADMIN' || sessRol === 'ADMINISTRADOR' || sessRol.indexOf('ADMIN') !== -1 || sessRol.indexOf('COORDINAD') !== -1 || sessRol.indexOf('SUPER') !== -1 || sessRol.indexOf('DIRECC') !== -1 || sessRol.indexOf('GESTION') !== -1 || sessRol.indexOf('JEFE') !== -1 || sessEmail.indexOf('ALICIA') !== -1 || sessEmail.indexOf('MURUZABAL') !== -1;
+    const isAdmin = isAdminSession(session);
     if (!['Abierta', 'Gestionado', 'Solucionado'].includes(status)) {
-      return { success: false, error: 'Estado de incidencia no válido' };
+      const invalidMsg = 'Estado de incidencia no válido';
+      return { success: false, message: invalidMsg, error: invalidMsg };
     }
     if (status === 'Gestionado' && !isAdmin) {
-      return { success: false, error: 'Solo un administrador puede marcar una incidencia como gestionada' };
+      const adminOnlyMsg = 'Solo un administrador puede marcar una incidencia como gestionada';
+      return { success: false, message: adminOnlyMsg, error: adminOnlyMsg };
     }
+
+    const allowedStores = !isAdmin ? getUserAllowedStoresMap(ss, session) : null;
+    const sessionEmail = normalizeAuthStr(session.email);
+    const canModifyRow = (rowUser, rowStore) => {
+      if (isAdmin) return true;
+      return Boolean((sessionEmail && matchesIdentity(rowUser, sessionEmail)) || isStoreAllowedForUser(allowedStores, rowStore, ''));
+    };
+    const deniedMsg = 'Sin permisos para modificar esta incidencia';
+
     const newPhotos = Array.isArray(data.photos) ? data.photos.join('\n') : (data.photos || '');
-    
+
     function calculateDaysFromDate(dateVal) {
       if (!dateVal) return 0;
       const d = new Date(dateVal);
@@ -1542,6 +1625,9 @@ function resolveIncident(ss, data, session) {
       const reports = getFastValues(mobSheet);
       for (let i = 1; i < reports.length; i++) {
         if (String(reports[i][0]).trim() === String(id).trim()) {
+          if (!canModifyRow(reports[i][2], reports[i][4])) {
+            return { success: false, message: deniedMsg, error: deniedMsg };
+          }
           mobSheet.getRange(i + 1, 15).setValue(status); // Columna O (índice 14) es Estado
           if (status === 'Solucionado') {
             mobSheet.getRange(i + 1, 16).setValue(Utilities.formatDate(new Date(), ss.getSpreadsheetTimeZone() || "GMT", "yyyy-MM-dd HH:mm:ss")); // Columna P (índice 15) es Fecha Cierre
@@ -1567,6 +1653,9 @@ function resolveIncident(ss, data, session) {
       let foundAny = false;
       for (let i = 1; i < reports.length; i++) {
         if (String(reports[i][0]).trim() === String(id).trim()) {
+          if (!canModifyRow(reports[i][3], reports[i][5])) {
+            return { success: false, message: deniedMsg, error: deniedMsg };
+          }
           foundAny = true;
           devSheet.getRange(i + 1, 17).setValue(status); // Columna Q (índice 16) es Estado
           if (status === 'Solucionado') {
@@ -1585,7 +1674,7 @@ function resolveIncident(ss, data, session) {
       }
       if (foundAny) return { success: true };
     }
-    
+
     // 3. Buscar en pestaña 'Reportes Lonas'
     const lonaSheet = getSheetDefensive(ss, 'Reportes Lonas');
     if (lonaSheet) {
@@ -1593,6 +1682,9 @@ function resolveIncident(ss, data, session) {
       let foundAny = false;
       for (let i = 1; i < reports.length; i++) {
         if (String(reports[i][0]).trim() === String(id).trim()) {
+          if (!canModifyRow(reports[i][2], reports[i][4])) {
+            return { success: false, message: deniedMsg, error: deniedMsg };
+          }
           foundAny = true;
           lonaSheet.getRange(i + 1, 15).setValue(status); // Columna O (índice 14) es Estado
           if (status === 'Solucionado') {
@@ -1611,7 +1703,7 @@ function resolveIncident(ss, data, session) {
       }
       if (foundAny) return { success: true };
     }
-    
+
     // 4. Buscar en pestaña 'Reporte Pantalla'
     const screenSheet = getSheetDefensive(ss, 'Reporte Pantalla');
     if (screenSheet) {
@@ -1619,6 +1711,9 @@ function resolveIncident(ss, data, session) {
       let foundAny = false;
       for (let i = 1; i < reports.length; i++) {
         if (String(reports[i][0]).trim() === String(id).trim()) {
+          if (!canModifyRow(reports[i][2], reports[i][4])) {
+            return { success: false, message: deniedMsg, error: deniedMsg };
+          }
           foundAny = true;
           screenSheet.getRange(i + 1, 9).setValue(status); // Columna I (índice 8) es Estado
           if (status === 'Solucionado') {
@@ -1637,13 +1732,16 @@ function resolveIncident(ss, data, session) {
       }
       if (foundAny) return { success: true };
     }
-    
+
     // 5. Buscar en pestaña 'Incidencias Lanzamientos'
     const incSheet = getSheetDefensive(ss, 'Incidencias Lanzamientos');
     if (incSheet) {
       const incs = getFastValues(incSheet);
       for (let i = 1; i < incs.length; i++) {
         if (String(incs[i][0]).trim() === String(id).trim()) {
+          if (!canModifyRow(incs[i][2], incs[i][4])) {
+            return { success: false, message: deniedMsg, error: deniedMsg };
+          }
           incSheet.getRange(i + 1, 9).setValue(status); // Columna I (índice 8) es Estado
           if (status === 'Solucionado') {
             incSheet.getRange(i + 1, 10).setValue(calculateDaysFromDate(incs[i][1])); // Congelar tiempo
@@ -1659,12 +1757,14 @@ function resolveIncident(ss, data, session) {
         }
       }
     }
-    
-    return { success: false, error: 'ID de reporte no encontrado' };
+
+    const notFoundMsg = 'ID de reporte no encontrado';
+    return { success: false, message: notFoundMsg, error: notFoundMsg };
   } catch (e) {
-    return { success: false, error: e.toString() };
+    const errMsg = e.toString();
+    return { success: false, message: errMsg, error: errMsg };
   } finally {
-    lock.releaseLock();
+    try { lock.releaseLock(); } catch (e) {}
   }
 }
 
@@ -1809,8 +1909,8 @@ function deleteLaunchValidation(ss, id) {
   try {
     lock.waitLock(CONFIG.LOCK_TIMEOUT);
     const sheet = getSheetDefensive(ss, 'Validaciones de Lanzamiento');
-    if (!sheet) return { success: false, error: 'Hoja no encontrada' };
-    
+    if (!sheet) return { success: false, message: 'Hoja no encontrada', error: 'Hoja no encontrada' };
+
     const data = getFastValues(sheet);
     for (let i = 1; i < data.length; i++) {
       if (String(data[i][0]) === String(id)) {
@@ -1818,9 +1918,11 @@ function deleteLaunchValidation(ss, id) {
         return { success: true };
       }
     }
-    return { success: false, error: 'ID no encontrado en validaciones.' };
+    const notFound = 'ID no encontrado en validaciones.';
+    return { success: false, message: notFound, error: notFound };
   } catch (e) {
-    return { success: false, error: e.toString() };
+    const errMsg = e.toString();
+    return { success: false, message: errMsg, error: errMsg };
   } finally {
     lock.releaseLock();
   }
@@ -1834,24 +1936,26 @@ function updateLaunchValidation(ss, data) {
   try {
     lock.waitLock(CONFIG.LOCK_TIMEOUT);
     const sheet = getSheetDefensive(ss, 'Validaciones de Lanzamiento');
-    if (!sheet) return { success: false, error: 'Hoja no encontrada' };
-    
+    if (!sheet) return { success: false, message: 'Hoja no encontrada', error: 'Hoja no encontrada' };
+
     const sheetData = getFastValues(sheet);
     for (let i = 1; i < sheetData.length; i++) {
       if (String(sheetData[i][0]) === String(data.id)) {
         // Si envían fotos, las sobrescribimos o anexamos? Asumo sobrescribir para esta edición
         if (data.fotos) sheet.getRange(i + 1, 9).setValue(data.fotos); // Col I (índice 8)
         if (data.comentario !== undefined) sheet.getRange(i + 1, 8).setValue(data.comentario); // Col H (índice 7)
-        
+
         // Actualizar Instalación OK status (Columna G -> Indice 6)
         if (data.instalacionOk) sheet.getRange(i + 1, 7).setValue(data.instalacionOk); // 'OK' o 'Error'
-        
+
         return { success: true };
       }
     }
-    return { success: false, error: 'ID no encontrado para actualizar.' };
+    const notFound = 'ID no encontrado para actualizar.';
+    return { success: false, message: notFound, error: notFound };
   } catch (e) {
-    return { success: false, error: e.toString() };
+    const errMsg = e.toString();
+    return { success: false, message: errMsg, error: errMsg };
   } finally {
     lock.releaseLock();
   }
@@ -1861,13 +1965,16 @@ function updateLaunchValidation(ss, data) {
  * Borra permanentemente un reporte de la hoja correspondiente por su ID
  */
 function deleteReport(ss, id, session) {
-  if (!id) return { success: false, error: 'ID requerido' };
+  if (!id) return { success: false, message: 'ID requerido', error: 'ID requerido' };
+  if (!session || !session.email) {
+    return { success: false, message: 'Sesión no válida o caducada', error: 'Sesión no válida o caducada', code: 'SESSION_EXPIRED' };
+  }
   const lock = LockService.getScriptLock();
   try {
     lock.waitLock(CONFIG.LOCK_TIMEOUT);
-    const isAdmin = !session || isAdminSession(session);
+    const isAdmin = isAdminSession(session);
     const allowedStores = !isAdmin ? getUserAllowedStoresMap(ss, session) : null;
-    const sessEmail = session ? normalizeAuthStr(session.email) : '';
+    const sessEmail = normalizeAuthStr(session.email);
     const sheetsConfig = [
       { name: 'Reporte mobiliario', colUser: 2, colTienda: 4, colEstado: 14 },
       { name: 'Reporte dispositivo', colUser: 3, colTienda: 5, colEstado: 16 },
@@ -1884,13 +1991,13 @@ function deleteReport(ss, id, session) {
       for (let i = vals.length - 1; i >= 1; i--) {
         if (String(vals[i][0]).trim() === String(id).trim()) {
           if (!isAdmin) {
-            const rowUser = normalizeAuthStr(vals[i][cfg.colUser]);
             const rowTienda = vals[i][cfg.colTienda];
             const rowEstado = String(vals[i][cfg.colEstado] || '').trim().toLowerCase();
-            const isOwner = (sessEmail && rowUser === sessEmail) || isStoreAllowedForUser(allowedStores, rowTienda, '');
+            const isOwner = (sessEmail && matchesIdentity(vals[i][cfg.colUser], sessEmail)) || isStoreAllowedForUser(allowedStores, rowTienda, '');
             const isOpen = (rowEstado === '' || rowEstado === 'abierta' || rowEstado === 'abierto');
             if (!isOwner || !isOpen) {
-              return { success: false, error: 'Sin permisos para eliminar este reporte' };
+              const permMsg = 'Sin permisos para eliminar este reporte';
+              return { success: false, message: permMsg, error: permMsg };
             }
           }
           sheet.deleteRow(i + 1);
@@ -1898,8 +2005,13 @@ function deleteReport(ss, id, session) {
         }
       }
     }
-    return deletedAny ? { success: true } : { success: false, error: 'No encontrado' };
-  } catch (e) { return { success: false, error: e.toString() }; } finally { lock.releaseLock(); }
+    return deletedAny ? { success: true } : { success: false, message: 'No encontrado', error: 'No encontrado' };
+  } catch (e) {
+    const errMsg = e.toString();
+    return { success: false, message: errMsg, error: errMsg };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 /**
@@ -1942,133 +2054,132 @@ function getOrCreateMessagesSheet(ss) {
 
 function getMessagingUsers(ss) {
   const sheet = getSheetDefensive(ss, 'Usuarios');
-  if (!sheet) return { success: false, error: 'Hoja Usuarios no encontrada' };
-  
+  if (!sheet) return { success: false, message: 'Hoja Usuarios no encontrada', error: 'Hoja Usuarios no encontrada' };
+
   const data = getFastValues(sheet);
   data.shift(); // Remover cabecera
-  
+
   const users = data.map(r => ({
     email: String(r[0] || '').trim(),
     rol: String(r[2] || '').trim().toUpperCase()
   })).filter(u => u.email);
-  
+
   return { success: true, users: users };
 }
 
 function sendInstantMessage(ss, data, session) {
+  if (!session || !session.email) {
+    return { success: false, message: 'Sesión no válida o caducada', error: 'Sesión no válida o caducada', code: 'SESSION_EXPIRED' };
+  }
   const lock = LockService.getScriptLock();
   try {
     lock.waitLock(15000);
     const sheet = getOrCreateMessagesSheet(ss);
-    
+
     const id = 'MSG_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
     const fecha = new Date().toISOString();
     const rawSender = String(data.remitente || '').trim();
-    const remitente = (rawSender === 'Sistema')
+    const isAdmin = isAdminSession(session);
+    // Solo un administrador puede enviar mensajes bajo identidad 'Sistema'; el resto siempre usa su sesión
+    const remitente = (isAdmin && normalizeAuthStr(rawSender) === 'sistema')
       ? 'Sistema'
-      : ((session && session.email) ? session.email : rawSender);
+      : session.email;
     const destinatario = String(data.destinatario || '').trim();
     const mensaje = String(data.mensaje || '').trim();
     const motivo = String(data.motivo || '').trim();
     const leido = 'Pendiente';
-    
+
     if (!remitente || !destinatario || !mensaje) {
-      return { success: false, error: 'Campos incompletos' };
+      return { success: false, message: 'Campos incompletos', error: 'Campos incompletos' };
     }
-    
+
     sheet.appendRow([id, fecha, remitente, destinatario, mensaje, leido, motivo]);
     SpreadsheetApp.flush(); // Forzar guardado en disco inmediato antes de liberar bloqueo
     return { success: true };
   } catch (e) {
-    return { success: false, error: e.toString() };
+    const errMsg = e.toString();
+    return { success: false, message: errMsg, error: errMsg };
   } finally {
-    lock.releaseLock();
+    try { lock.releaseLock(); } catch (e) {}
   }
 }
 
 function markAllMessagesRead(ss, email, msgIdsStr, session) {
+  if (!session || !session.email) {
+    return { success: false, message: 'Sesión no válida o caducada', error: 'Sesión no válida o caducada', code: 'SESSION_EXPIRED' };
+  }
   const lock = LockService.getScriptLock();
   try {
     lock.waitLock(15000);
     const sheet = getOrCreateMessagesSheet(ss);
-    
+
     const data = getFastValues(sheet);
     let modified = false;
-    
-    // Normalizar: quitar acentos y caracteres especiales para un cruce robusto (con failsafe por si V8 falla)
-    const normalizeStr = (str) => {
-      if (!str) return '';
-      let s = String(str).toLowerCase();
-      try { s = s.normalize("NFD").replace(/[\u0300-\u036f]/g, ""); } catch(e) {}
-      return s.replace(/[^a-z0-9]/g, '');
-    };
-    
-    const isAdmin = !session || isAdminSession(session);
-    const effectiveEmail = (!isAdmin && session && session.email) ? session.email : email;
-    const targetEmail = normalizeStr(effectiveEmail);
+
+    const isAdmin = isAdminSession(session);
+    const effectiveEmail = (!isAdmin && session.email) ? session.email : email;
+    const targetEmailNorm = normalizeAuthStr(effectiveEmail);
     let targetIds = [];
     if (msgIdsStr) {
       try {
         targetIds = JSON.parse(msgIdsStr);
       } catch (e) {}
     }
-    
-    // Iteramos al revés por si queremos parar antes, o simplemente lo recorremos todo
+
     for (let i = 1; i < data.length; i++) {
       const msgId = String(data[i][0] || '').trim();
-      const dest = normalizeStr(data[i][3]);
-      let estadoNorm = normalizeStr(data[i][5]);
+      const estadoNorm = normalizeAuthStr(data[i][5]);
 
-      const belongsToCaller = targetEmail && dest && (dest.includes(targetEmail) || targetEmail.includes(dest));
+      const belongsToCaller = targetEmailNorm && matchesIdentity(data[i][3], targetEmailNorm);
       if (!isAdmin && !belongsToCaller) continue;
-      
-      // Si nos pasaron IDs exactos, los usamos. Si no, usamos el fallback del email
+
       let shouldMark = false;
       if (targetIds.length > 0) {
         shouldMark = targetIds.includes(msgId);
       } else {
         shouldMark = belongsToCaller && estadoNorm !== 'leido';
       }
-      
+
       if (shouldMark && estadoNorm !== 'leido') {
         sheet.getRange(i + 1, 6).setValue('Leido');
         modified = true;
       }
     }
-    
+
     return { success: true, modified: modified };
   } catch (e) {
-    return { success: false, error: e.toString() };
+    const errMsg = e.toString();
+    return { success: false, message: errMsg, error: errMsg };
   } finally {
-    lock.releaseLock();
+    try { lock.releaseLock(); } catch (e) {}
   }
 }
 
 function getUserMessages(ss, email, session) {
+  if (!session || !session.email) {
+    return { success: false, message: 'Sesión no válida o caducada', error: 'Sesión no válida o caducada', code: 'SESSION_EXPIRED' };
+  }
   const sheet = getOrCreateMessagesSheet(ss);
   const data = getFastValues(sheet);
-  const isAdmin = !session || isAdminSession(session);
-  const cleanEmail = (!isAdmin && session && session.email)
-    ? String(session.email).trim().toLowerCase()
-    : String(email || '').trim().toLowerCase();
-  
-  // Estadísticas de telemetría activas para el panel del frontend
+  const isAdmin = isAdminSession(session);
+  const cleanEmail = (!isAdmin && session.email)
+    ? normalizeAuthStr(session.email)
+    : normalizeAuthStr(email || '');
+
   const debugStats = {
     filasTotales: data.length,
     emailBuscado: cleanEmail,
     columnas: sheet.getLastColumn()
   };
-  
+
   if (data.length <= 1) {
     return { success: true, messages: [], debug: debugStats };
   }
-  
+
   data.shift(); // Quitar cabecera
-  
+
   const userMsgs = data.filter(r => {
-    const from = String(r[2] || '').trim().toLowerCase();
-    const to = String(r[3] || '').trim().toLowerCase();
-    return from === cleanEmail || to === cleanEmail;
+    return cleanEmail && (matchesIdentity(r[2], cleanEmail) || matchesIdentity(r[3], cleanEmail));
   }).map(r => ({
     id: r[0],
     fecha: r[1],
@@ -2078,45 +2189,50 @@ function getUserMessages(ss, email, session) {
     leido: r[5],
     motivo: r[6] || ''
   }));
-  
+
   // Ordenar cronológico descendente
   userMsgs.sort((a, b) => new Date(b.fecha) - new Date(a.fecha));
-  
+
   debugStats.filtrados = userMsgs.length;
-  
-  return { 
-    success: true, 
+
+  return {
+    success: true,
     messages: userMsgs,
-    debug: debugStats 
+    debug: debugStats
   };
 }
 
 function markInstantMessageRead(ss, messageId, session) {
+  if (!session || !session.email) {
+    return { success: false, message: 'Sesión no válida o caducada', error: 'Sesión no válida o caducada', code: 'SESSION_EXPIRED' };
+  }
   const lock = LockService.getScriptLock();
   try {
     lock.waitLock(15000);
     const sheet = getOrCreateMessagesSheet(ss);
     const data = getFastValues(sheet);
-    const isAdmin = !session || isAdminSession(session);
-    const sessEmail = session ? normalizeAuthStr(session.email) : '';
-    
+    const isAdmin = isAdminSession(session);
+    const sessEmail = normalizeAuthStr(session.email);
+
     for (let i = 1; i < data.length; i++) {
       if (data[i][0] === messageId) {
         if (!isAdmin) {
-          const destNorm = normalizeAuthStr(data[i][3]);
-          if (destNorm !== sessEmail && destNorm.indexOf(sessEmail) === -1 && sessEmail.indexOf(destNorm) === -1) {
-            return { success: false, error: 'Sin permisos para marcar este mensaje' };
+          if (!matchesIdentity(data[i][3], sessEmail)) {
+            const permMsg = 'Sin permisos para marcar este mensaje';
+            return { success: false, message: permMsg, error: permMsg };
           }
         }
         sheet.getRange(i + 1, 6).setValue('Leido');
         return { success: true };
       }
     }
-    return { success: false, error: 'Mensaje no encontrado' };
+    const notFound = 'Mensaje no encontrado';
+    return { success: false, message: notFound, error: notFound };
   } catch (e) {
-    return { success: false, error: e.toString() };
+    const errMsg = e.toString();
+    return { success: false, message: errMsg, error: errMsg };
   } finally {
-    lock.releaseLock();
+    try { lock.releaseLock(); } catch (e) {}
   }
 }
 
@@ -2383,16 +2499,24 @@ function handleRecordDevolucion(ss, data, session) {
   }
 }
 
-function handleGetDevoluciones(ss) {
+function handleGetDevoluciones(ss, session) {
   try {
+    if (!session || !session.email) {
+      return { success: false, message: 'Sesión no válida o caducada', error: 'Sesión no válida o caducada', code: 'SESSION_EXPIRED' };
+    }
     const sheet = getDevolucionesSheet(ss);
     if (!sheet || sheet.getLastRow() < 2) {
       return { success: true, count: 0, records: [] };
     }
+    const isAdmin = isAdminSession(session);
+    const allowedStores = !isAdmin ? getUserAllowedStoresMap(ss, session) : null;
     const data = getFastValues(sheet);
     const records = [];
     for (let i = 1; i < data.length; i++) {
       const r = data[i];
+      if (!isAdmin && !isStoreAllowedForUser(allowedStores, r[2], r[1])) {
+        continue;
+      }
       records.push({
         row: i + 1,
         retailer: r[0] || '',
@@ -2409,7 +2533,8 @@ function handleGetDevoluciones(ss) {
     }
     return { success: true, count: records.length, records: records.reverse() };
   } catch (err) {
-    return { success: false, message: 'Error obteniendo devoluciones: ' + err.toString() };
+    const errMsg = 'Error obteniendo devoluciones: ' + err.toString();
+    return { success: false, message: errMsg, error: errMsg };
   }
 }
 
@@ -2584,14 +2709,45 @@ function handleReportTerminalChange(ss, data, session) {
   }
 }
 
-function _resolveStoreMetaFromMaster(ss, tienda, rms) {
+function _buildStoreMasterIndex(ss) {
+  const index = { byName: {}, byRms: {} };
+  const storesSheet = getSheetDefensive(ss, 'Tiendas');
+  if (!storesSheet) return index;
+  const rows = getFastValues(storesSheet);
+  if (rows.length <= 1) return index;
+  for (let i = 1; i < rows.length; i++) {
+    const meta = {
+      rms: rows[i][0] || '',
+      cuenta: rows[i][1] || '',
+      nombre: rows[i][2] || '',
+      numMesas: Number(rows[i][4]) || 1
+    };
+    const rNorm = normalizeAuthStr(rows[i][0]);
+    const nNorm = normalizeAuthStr(rows[i][2]);
+    if (nNorm && !index.byName[nNorm]) index.byName[nNorm] = meta;
+    if (rNorm && !index.byRms[rNorm]) index.byRms[rNorm] = meta;
+  }
+  return index;
+}
+
+function _resolveStoreMetaFromMaster(ss, tienda, rms, masterIndex) {
   const out = { rms: String(rms || '').trim(), cuenta: '', nombre: String(tienda || '').trim(), numMesas: 1 };
+  const tNorm = normalizeAuthStr(tienda);
+  const rNorm = normalizeAuthStr(rms);
+  if (masterIndex) {
+    const found = (tNorm && masterIndex.byName[tNorm]) || (rNorm && masterIndex.byRms[rNorm]) || null;
+    if (found) {
+      out.rms = found.rms || out.rms;
+      out.cuenta = found.cuenta || '';
+      out.nombre = found.nombre || out.nombre;
+      out.numMesas = Number(found.numMesas) || 1;
+    }
+    return out;
+  }
   const storesSheet = getSheetDefensive(ss, 'Tiendas');
   if (!storesSheet) return out;
   const rows = getFastValues(storesSheet);
   if (rows.length <= 1) return out;
-  const tNorm = normalizeAuthStr(tienda);
-  const rNorm = normalizeAuthStr(rms);
   for (let i = 1; i < rows.length; i++) {
     const rowRms = normalizeAuthStr(rows[i][0]);
     const rowName = normalizeAuthStr(rows[i][2]);
@@ -2871,6 +3027,9 @@ function handleUpdateFeishuImei(ss, data, session) {
 }
 
 function handleBulkUpdateFeishuImeis(ss, data, session) {
+  if (!session || !session.email) {
+    return { success: false, message: 'Sesión no válida o caducada', error: 'Sesión no válida o caducada', code: 'SESSION_EXPIRED' };
+  }
   const items = Array.isArray(data.items) ? data.items : [];
   if (items.length === 0) {
     return { success: true, count: 0, message: 'No hay elementos para actualizar' };
@@ -2879,7 +3038,7 @@ function handleBulkUpdateFeishuImeis(ss, data, session) {
   const lock = LockService.getScriptLock();
   try {
     lock.waitLock(25000);
-    const isAdmin = !session || isAdminSession(session);
+    const isAdmin = isAdminSession(session);
     const allowedStores = !isAdmin ? getUserAllowedStoresMap(ss, session) : null;
     if (!isAdmin) {
       for (let k = 0; k < items.length; k++) {
@@ -2892,13 +3051,20 @@ function handleBulkUpdateFeishuImeis(ss, data, session) {
 
     const sheet = ensureLdusStockSheet(ss);
     const fastValues = getFastValues(sheet);
-    let nextInsertRow = getLastRealStockRow(fastValues) + 1;
+    const initialRowCount = fastValues.length;
+    const masterIndex = _buildStoreMasterIndex(ss);
+    const insertStartRow = getLastRealStockRow(fastValues) + 1;
+    let nextInsertRow = insertStartRow;
     let updatedCount = 0;
     const failedItems = [];
     const updatedRows = [];
     const appliedAuditRows = [];
+    const dirtyRowNums = {};
+    const newRowsToAppend = [];
+    const devolucionRowsToAppend = [];
+    const nowDate = new Date();
 
-    // Actualización de celdas en LDUS DUMMY STOCK revalidando tienda/modelo/IMEI antes de escribir
+    // Acumular mutaciones en memoria para escribir en bloques contiguos y evitar RPCs celda a celda
     items.forEach((item, idx) => {
       const targetStore = item.rms || item.storeCode || item.tienda || '';
       const targetMod = item.modeloAnterior || item.modelo || '';
@@ -2921,21 +3087,28 @@ function handleBulkUpdateFeishuImeis(ss, data, session) {
       let wasInserted = false;
 
       if (row >= 2 && row <= fastValues.length) {
-        if (item.modelo) {
-          sheet.getRange(row, 6).setValue(String(item.modelo));
-          if (fastValues[row - 1]) fastValues[row - 1][5] = String(item.modelo);
+        const memRow = fastValues[row - 1] || [];
+        while (memRow.length < 13) memRow.push('');
+        if (item.modelo) memRow[5] = String(item.modelo);
+        memRow[6] = imeiVal;
+        memRow[7] = estadoVal;
+        if (obsVal) memRow[9] = obsVal;
+        memRow[10] = actionVal;
+        memRow[11] = actorUser;
+        memRow[12] = nowDate;
+        fastValues[row - 1] = memRow;
+        if (row <= initialRowCount) {
+          dirtyRowNums[row] = true;
+        } else {
+          // Si fue una fila recién preparada en este mismo lote, ya está referenciada en newRowsToAppend
+          const appendIdx = row - insertStartRow;
+          if (appendIdx >= 0 && appendIdx < newRowsToAppend.length) {
+            newRowsToAppend[appendIdx] = memRow.slice(0, 13);
+          }
         }
-        setPlainTextCell(sheet, row, 7, imeiVal);
-        if (fastValues[row - 1]) fastValues[row - 1][6] = imeiVal;
-
-        sheet.getRange(row, 8).setValue(estadoVal);
-        if (obsVal) {
-          sheet.getRange(row, 10).setValue(obsVal);
-        }
-        sheet.getRange(row, 11, 1, 3).setValues([[actionVal, actorUser, new Date()]]);
         updatedCount++;
       } else if (item.modelo && (item.tienda || item.storeName)) {
-        const meta = _resolveStoreMetaFromMaster(ss, item.tienda || item.storeName, item.rms || item.storeCode);
+        const meta = _resolveStoreMetaFromMaster(ss, item.tienda || item.storeName, item.rms || item.storeCode, masterIndex);
         row = nextInsertRow++;
         const newRowArr = [
           item.cuenta || item.retailer || meta.cuenta || '',
@@ -2950,10 +3123,9 @@ function handleBulkUpdateFeishuImeis(ss, data, session) {
           obsVal,
           actionVal,
           actorUser,
-          new Date()
+          nowDate
         ];
-        sheet.getRange(row, 7).setNumberFormat('@');
-        sheet.getRange(row, 1, 1, 13).setValues([newRowArr]);
+        newRowsToAppend.push(newRowArr);
         while (fastValues.length < row - 1) fastValues.push([]);
         fastValues[row - 1] = newRowArr;
         updatedCount++;
@@ -2984,26 +3156,69 @@ function handleBulkUpdateFeishuImeis(ss, data, session) {
         row
       ]);
 
-      // Registrar devolución sin liberar el ScriptLock exterior ni borrar la fila actualizada
       if (item.tipoAccion === 'Cambio de modelo' || item.modeloAnterior) {
-        try {
-          _recordDevolucionInternal(ss, {
-            retailer: item.cuenta || item.retailer || '',
-            storeCode: item.rms || item.storeCode || '',
-            tienda: item.tienda || '',
-            dispositivo: item.modeloAnterior || item.modelo || '',
-            imei: item.imeiAnterior || '',
-            estado: item.motivoCambio || item.tipoAccion || 'Cambio de modelo',
-            mueble: item.mesa || 'Mesa 1',
-            devolucionesFF: actorUser || 'Field Force',
-            tipoProducto: item.tipologia || (item.isDummy ? 'Dummy' : 'LDU'),
-            fechaCheck: item.fecha || ''
-          }, { deleteFromStock: false });
-        } catch (e) {
-          console.warn('Error registrando devolución en lote (item ' + idx + '):', e);
-        }
+        devolucionRowsToAppend.push([
+          item.cuenta || item.retailer || '',
+          item.rms || item.storeCode || '',
+          item.tienda || '',
+          item.modeloAnterior || item.modelo || '',
+          formatFechaCheck(item.fecha || ''),
+          item.imeiAnterior !== undefined ? normalizePlainImei(item.imeiAnterior) : '',
+          item.motivoCambio || item.tipoAccion || 'Cambio de modelo',
+          item.mesa || 'Mesa 1',
+          actorUser || 'Field Force',
+          item.tipologia || (isDummyRow ? 'Dummy' : 'LDU')
+        ]);
       }
     });
+
+    // Escritura por bloques contiguos (cols F–M) para filas existentes modificadas
+    const sortedDirty = Object.keys(dirtyRowNums).map(Number).sort((a, b) => a - b);
+    let bIdx = 0;
+    while (bIdx < sortedDirty.length) {
+      const startRow = sortedDirty[bIdx];
+      let endRow = startRow;
+      while (bIdx + 1 < sortedDirty.length && sortedDirty[bIdx + 1] === endRow + 1) {
+        bIdx++;
+        endRow = sortedDirty[bIdx];
+      }
+      const len = endRow - startRow + 1;
+      const blockValues = [];
+      for (let rNum = startRow; rNum <= endRow; rNum++) {
+        const memRow = fastValues[rNum - 1] || [];
+        blockValues.push([
+          memRow[5] !== undefined ? memRow[5] : '',
+          memRow[6] !== undefined ? normalizePlainImei(memRow[6]) : '',
+          memRow[7] !== undefined ? memRow[7] : '',
+          memRow[8] !== undefined ? memRow[8] : '',
+          memRow[9] !== undefined ? memRow[9] : '',
+          memRow[10] !== undefined ? memRow[10] : '',
+          memRow[11] !== undefined ? memRow[11] : '',
+          memRow[12] !== undefined ? memRow[12] : nowDate
+        ]);
+      }
+      sheet.getRange(startRow, 7, len, 1).setNumberFormat('@');
+      sheet.getRange(startRow, 6, len, 8).setValues(blockValues);
+      bIdx++;
+    }
+
+    // Inserción única para todas las altas nuevas del lote
+    if (newRowsToAppend.length > 0) {
+      sheet.getRange(insertStartRow, 7, newRowsToAppend.length, 1).setNumberFormat('@');
+      sheet.getRange(insertStartRow, 1, newRowsToAppend.length, 13).setValues(newRowsToAppend);
+    }
+
+    // Inserción única en 'DEVOLUCIONES' para todo el lote
+    if (devolucionRowsToAppend.length > 0) {
+      try {
+        const devSheet = ensureDevolucionesSheet(ss);
+        const devStartRow = Math.max(2, devSheet.getLastRow() + 1);
+        devSheet.getRange(devStartRow, 6, devolucionRowsToAppend.length, 1).setNumberFormat('@');
+        devSheet.getRange(devStartRow, 1, devolucionRowsToAppend.length, 10).setValues(devolucionRowsToAppend);
+      } catch (devBatchErr) {
+        console.warn('Error registrando devoluciones en lote:', devBatchErr);
+      }
+    }
 
     // Guardado en auditoría únicamente de filas realmente aplicadas en LDUS DUMMY STOCK
     if (appliedAuditRows.length > 0) {
@@ -3020,17 +3235,33 @@ function handleBulkUpdateFeishuImeis(ss, data, session) {
       message: `Se han actualizado ${updatedCount} de ${items.length} terminales en Google Sheets (LDUS DUMMY STOCK).`
     };
   } catch (err) {
-    return { success: false, message: 'Error al sincronizar lote en Google Sheets: ' + err.toString() };
+    const errMsg = 'Error al sincronizar lote en Google Sheets: ' + err.toString();
+    return { success: false, message: errMsg, error: errMsg };
   } finally {
-    lock.releaseLock();
+    try { lock.releaseLock(); } catch (e) {}
   }
 }
 
 function handleGetFeishuImeis(ss, session) {
   try {
-    const liveStoresRes = getLiveStoresForSession(ss, session || { rol: 'ADMIN', email: '' });
+    if (!session || !session.email) {
+      return { success: false, message: 'Sesión no válida o caducada', error: 'Sesión no válida o caducada', code: 'SESSION_EXPIRED' };
+    }
+    const liveStoresRes = getLiveStoresForSession(ss, session);
     const liveByName = liveStoresRes.allByName || liveStoresRes.allByKey || {};
     const liveByRms = liveStoresRes.uniqueByRms || {};
+    const isAdmin = Boolean(liveStoresRes.isAdmin);
+    let allowedMap = null;
+    if (!isAdmin) {
+      allowedMap = { names: {}, rms: {} };
+      (liveStoresRes.stores || []).forEach(st => {
+        const n = normalizeAuthStr(st.nombre);
+        const r = normalizeAuthStr(st.rms);
+        if (n) allowedMap.names[n] = true;
+        if (r) allowedMap.rms[r] = true;
+      });
+    }
+
     const sheet = getLdusStockSheet(ss);
     if (sheet && sheet.getLastRow() >= 2) {
       const data = getFastValues(sheet);
@@ -3068,11 +3299,16 @@ function handleGetFeishuImeis(ss, session) {
           }
         }
 
+        const resolvedStoreName = byNameStore ? byNameStore.nombre : (storeName || (liveStore ? liveStore.nombre : ''));
+        const resolvedRms = (liveStore && liveStore.rms) || row[1] || '';
+        if (!isAdmin && !isStoreAllowedForUser(allowedMap, resolvedStoreName, resolvedRms)) {
+          continue;
+        }
+
         let numMesas = Number(row[3]) || 0;
         if (numMesas <= 0 && liveStore && Number(liveStore.Mesa) > 0) {
           numMesas = Number(liveStore.Mesa);
         }
-        const resolvedStoreName = byNameStore ? byNameStore.nombre : (storeName || (liveStore ? liveStore.nombre : ''));
         if (resolvedStoreName && numMesas > 0) {
           storeMesas[resolvedStoreName] = numMesas;
         }
@@ -3087,7 +3323,7 @@ function handleGetFeishuImeis(ss, session) {
           records.push({
             excelRow: i + 1,
             cuenta: (liveStore && liveStore.cuenta) || row[0] || '',
-            rms: (liveStore && liveStore.rms) || row[1] || '',
+            rms: resolvedRms,
             tienda: resolvedStoreName,
             numMesas: numMesas,
             mesa: row[4] || '',
@@ -3106,7 +3342,7 @@ function handleGetFeishuImeis(ss, session) {
         success: true,
         source: 'google_sheets_ldus',
         count: records.length,
-        totalRowsInSheet: data.length - 1,
+        totalRowsInSheet: records.length,
         storeMesas: storeMesas,
         records: records,
         tiendas: liveStoresRes.stores,
@@ -3150,12 +3386,17 @@ function handleGetFeishuImeis(ss, session) {
           liveStore = candidateByRms;
         }
       }
+      const resolvedTienda = byNameStore ? byNameStore.nombre : (rowStore || (liveStore ? liveStore.nombre : ''));
+      const resolvedRms = (liveStore && liveStore.rms) || data[i][2] || '';
+      if (!isAdmin && !isStoreAllowedForUser(allowedMap, resolvedTienda, resolvedRms)) {
+        continue;
+      }
       records.push({
         excelRow: data[i][16] || null,
         timestamp: data[i][0],
         cuenta: (liveStore && liveStore.cuenta) || data[i][1],
-        rms: (liveStore && liveStore.rms) || data[i][2],
-        tienda: byNameStore ? byNameStore.nombre : (rowStore || (liveStore ? liveStore.nombre : '')),
+        rms: resolvedRms,
+        tienda: resolvedTienda,
         mesa: data[i][4],
         posicion: data[i][5],
         modelo: data[i][6],
@@ -3172,7 +3413,8 @@ function handleGetFeishuImeis(ss, session) {
     }
     return { success: true, source: 'google_sheets_audit', records: records, tiendas: liveStoresRes.stores, hasLiveTiendas: liveStoresRes.hasSheet };
   } catch (err) {
-    return { success: false, message: 'Error leyendo Google Sheets: ' + err.toString() };
+    const errMsg = 'Error leyendo Google Sheets: ' + err.toString();
+    return { success: false, message: errMsg, error: errMsg };
   }
 }
 
@@ -3236,8 +3478,20 @@ function handleInitLdusStockSheet(ss, data) {
         staging.appendRow(headers);
       }
 
+      const normalizedChunk = rows.map(r => {
+        const copy = Array.isArray(r) ? r.slice() : [];
+        if (copy.length > 6) copy[6] = normalizePlainImei(copy[6]);
+        if (copy.length > 8) copy[8] = normalizePlainImei(copy[8]);
+        return copy;
+      });
       const stStartRow = staging.getLastRow() + 1;
-      staging.getRange(stStartRow, 1, rows.length, rows[0].length).setValues(rows);
+      if (normalizedChunk[0].length >= 7) {
+        staging.getRange(stStartRow, 7, normalizedChunk.length, 1).setNumberFormat('@');
+      }
+      if (normalizedChunk[0].length >= 9) {
+        staging.getRange(stStartRow, 9, normalizedChunk.length, 1).setNumberFormat('@');
+      }
+      staging.getRange(stStartRow, 1, normalizedChunk.length, normalizedChunk[0].length).setValues(normalizedChunk);
 
       if (!data.isFinalChunk) {
         return {
@@ -3253,14 +3507,26 @@ function handleInitLdusStockSheet(ss, data) {
         return { success: false, message: 'El staging final está vacío; se aborta la sustitución para proteger los datos.' };
       }
 
-      let master = getSheetDefensive(ss, 'LDUS DUMMY STOCK');
+      // Búsqueda exacta para evitar colisionar nunca con la propia hoja __STAGING
+      let master = ss.getSheetByName('LDUS DUMMY STOCK') || ss.getSheetByName('LDUS DUMMY STORE');
       if (!master) {
         master = ss.insertSheet('LDUS DUMMY STOCK');
       }
+      if (master.getSheetId() === staging.getSheetId()) {
+        throw new Error('Colisión interna: master y staging apuntan a la misma hoja');
+      }
       master.clear();
+      if (allStaged[0].length >= 7) {
+        master.getRange(1, 7, allStaged.length, 1).setNumberFormat('@');
+      }
+      if (allStaged[0].length >= 9) {
+        master.getRange(1, 9, allStaged.length, 1).setNumberFormat('@');
+      }
       master.getRange(1, 1, allStaged.length, allStaged[0].length).setValues(allStaged);
       SpreadsheetApp.flush();
-      try { ss.deleteSheet(staging); } catch (delStErr) { console.warn('Aviso eliminando staging:', delStErr); }
+      if (master.getSheetId() !== staging.getSheetId()) {
+        try { ss.deleteSheet(staging); } catch (delStErr) { console.warn('Aviso eliminando staging:', delStErr); }
+      }
 
       return {
         success: true,
@@ -3270,8 +3536,8 @@ function handleInitLdusStockSheet(ss, data) {
       };
     }
 
-    // Modo legado protegido
-    let sheet = getSheetDefensive(ss, 'LDUS DUMMY STOCK');
+    // Modo legado protegido (búsqueda exacta sin colisión __STAGING)
+    let sheet = ss.getSheetByName('LDUS DUMMY STOCK') || ss.getSheetByName('LDUS DUMMY STORE');
     if (!sheet) {
       sheet = ss.insertSheet('LDUS DUMMY STOCK');
     }
@@ -3287,8 +3553,20 @@ function handleInitLdusStockSheet(ss, data) {
       sheet.appendRow(headers);
     }
 
+    const normalizedDirect = rows.map(r => {
+      const copy = Array.isArray(r) ? r.slice() : [];
+      if (copy.length > 6) copy[6] = normalizePlainImei(copy[6]);
+      if (copy.length > 8) copy[8] = normalizePlainImei(copy[8]);
+      return copy;
+    });
     const startRow = sheet.getLastRow() + 1;
-    sheet.getRange(startRow, 1, rows.length, rows[0].length).setValues(rows);
+    if (normalizedDirect[0].length >= 7) {
+      sheet.getRange(startRow, 7, normalizedDirect.length, 1).setNumberFormat('@');
+    }
+    if (normalizedDirect[0].length >= 9) {
+      sheet.getRange(startRow, 9, normalizedDirect.length, 1).setNumberFormat('@');
+    }
+    sheet.getRange(startRow, 1, normalizedDirect.length, normalizedDirect[0].length).setValues(normalizedDirect);
 
     return {
       success: true,

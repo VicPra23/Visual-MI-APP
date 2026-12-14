@@ -3,7 +3,7 @@
  */
 
 const APP_CONFIG = {
-    scriptUrl: 'https://script.google.com/macros/s/AKfycbxchRBWBRx_MgZnMhLCqS-MXb0M_CgCyOCko4jyV7l1ID1Cz9Dp343_FieRedC78PD1/exec',
+    scriptUrl: 'https://script.google.com/macros/s/AKfycbwJ-KiG094bndJ7rXAGy4tU_zVNkBzJAJfNC2D0G11UUasc67GBafX3TPvvnVhFNVrfXA/exec',
     currentUser: null,
     currentReport: {
         category: '',
@@ -68,7 +68,7 @@ window.ensureStoresImeiDataLoaded = function() {
             return;
         }
         const script = document.createElement('script');
-        script.src = 'stores_imei_real.js?v=255';
+        script.src = 'stores_imei_real.js?v=257';
         script.async = true;
         script.onload = () => resolve(window.REAL_STORES_DATA || null);
         script.onerror = (err) => {
@@ -151,14 +151,16 @@ window.showToast = function(msg, type = 'info') {
         document.body.appendChild(container);
     }
     const toast = document.createElement('div');
-    toast.className = `custom-toast toast-${type}`;
+    const safeType = ['info', 'success', 'error', 'warning'].includes(type) ? type : 'info';
+    toast.className = `custom-toast toast-${safeType}`;
     let icon = 'fa-info-circle';
-    if (type === 'success') icon = 'fa-check-circle';
-    if (type === 'error') icon = 'fa-exclamation-circle';
-    
+    if (safeType === 'success') icon = 'fa-check-circle';
+    if (safeType === 'error') icon = 'fa-exclamation-circle';
+    if (safeType === 'warning') icon = 'fa-exclamation-triangle';
+
     toast.innerHTML = `
         <i class="fas ${icon}"></i>
-        <div style="flex:1">${msg}</div>
+        <div style="flex:1">${window.escapeHtml(msg)}</div>
     `;
     container.appendChild(toast);
     
@@ -197,8 +199,8 @@ window.showConfirm = function(title, message, isDanger = true) {
         overlay.innerHTML = `
             <div class="custom-confirm-card">
                 ${iconHtml}
-                <h3 class="confirm-title">${title}</h3>
-                <p class="confirm-message">${message}</p>
+                <h3 class="confirm-title">${window.escapeHtml(title)}</h3>
+                <p class="confirm-message">${window.escapeHtml(message)}</p>
                 <div class="confirm-actions-row">
                     <button class="confirm-btn confirm-btn-cancel" id="confirm-cancel">Cancelar</button>
                     <button class="confirm-btn ${btnClass}" id="confirm-proceed">${actionText}</button>
@@ -499,7 +501,21 @@ function setupNavigation() {
         });
     }
 
-    logoutBtn.addEventListener('click', () => {
+    logoutBtn.addEventListener('click', async () => {
+        if (window._liveWatcherInterval) {
+            clearInterval(window._liveWatcherInterval);
+            window._liveWatcherInterval = null;
+        }
+        try {
+            if (APP_CONFIG.sessionToken || localStorage.getItem('xiaomi_session_token')) {
+                await Promise.race([
+                    callApi({ action: 'logout' }),
+                    new Promise(resolve => setTimeout(resolve, 2000))
+                ]);
+            }
+        } catch (e) {
+            console.warn('Aviso cerrando sesión en servidor:', e);
+        }
         APP_CONFIG.currentUser = null;
         APP_CONFIG.sessionToken = null;
         localStorage.removeItem('xiaomi_user');
@@ -967,7 +983,9 @@ window.renderTiendasGrid = function() {
             fontSize = '0.95rem';
         }
 
-        const safeTiendaNombre = String(nombre).replace(/'/g, "\\'");
+        const safeTiendaNombre = window.escapeHtml(window.escapeJsString(nombre));
+        const safeNombreHtml = window.escapeHtml(nombre);
+        const safeCuentaHtml = window.escapeHtml(t.cuenta || 'Sin Cuenta');
         const normStoreCheck = normalizeString(nombre);
         const isSpecialStore = normStoreCheck.includes('adeje') || normStoreCheck.includes('castellana') || normStoreCheck.includes('san sebastian') || normStoreCheck.includes('ssrr');
         const isCabeceraEci = (typeof window.isStoreCabeceraEci === 'function') ? window.isStoreCabeceraEci(t) : (
@@ -982,14 +1000,15 @@ window.renderTiendasGrid = function() {
         );
 
         const storeZone = (typeof window.getStoreAMZone === 'function') ? window.getStoreAMZone(t) : (t.zona || t.region || '');
+        const safeStoreZone = window.escapeHtml(storeZone);
 
         let html = `
             <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
                 <h4 style="margin: 0; color: #333; font-size: ${fontSize}; display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; overflow: hidden; white-space: nowrap;">
                     <i class="fas fa-store" style="color: var(--mi-orange); font-size: 0.9rem; flex-shrink: 0;"></i> 
-                    <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${nombre}</span>
-                    <span style="font-size: 0.72rem; background: #e6f7ff; color: #0050b3; padding: 2px 6px; border-radius: 4px; border: 1px solid #91d5ff; font-weight: normal; flex-shrink: 0;">${t.cuenta || 'Sin Cuenta'}</span>
-                    <span style="font-size: 0.72rem; background: #f8fafc; color: #334155; padding: 2px 6px; border-radius: 4px; border: 1px solid #cbd5e1; font-weight: 600; flex-shrink: 0;" title="Zona AM: ${storeZone}"><i class="fas fa-map-marker-alt" style="font-size: 9px; color: var(--mi-orange); margin-right: 2px;"></i>${storeZone}</span>
+                    <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${safeNombreHtml}</span>
+                    <span style="font-size: 0.72rem; background: #e6f7ff; color: #0050b3; padding: 2px 6px; border-radius: 4px; border: 1px solid #91d5ff; font-weight: normal; flex-shrink: 0;">${safeCuentaHtml}</span>
+                    <span style="font-size: 0.72rem; background: #f8fafc; color: #334155; padding: 2px 6px; border-radius: 4px; border: 1px solid #cbd5e1; font-weight: 600; flex-shrink: 0;" title="Zona AM: ${safeStoreZone}"><i class="fas fa-map-marker-alt" style="font-size: 9px; color: var(--mi-orange); margin-right: 2px;"></i>${safeStoreZone}</span>
                 </h4>
                 <div style="display: flex; gap: 4px; flex-wrap: wrap;">
                     ${isSpecialStore ? `<span style="font-size: 10px; background: #fef3c7; color: #b45309; border: 1px solid #fde68a; padding: 1px 6px; border-radius: 10px; font-weight: 800;"><i class="fas fa-star"></i> Caso Especial X18</span>` : ''}
@@ -1009,7 +1028,7 @@ window.renderTiendasGrid = function() {
                     <span style="display:inline-block; width: 20px; height: 14px; border-top: 3px solid #666; border-left: 2px solid #666; border-right: 2px solid #666; border-radius: 2px 2px 0 0;"></span>
                     <span style="font-size: 0.8rem; font-weight: bold; margin-top: 4px; color: #444;">${valMesa}</span>
                     <span style="font-size: 0.65rem; color: #888;">Mesa${valMesa > 1 ? 's' : ''}</span>
-                    <div class="subcat-content" style="display: none; font-size: 0.7rem; color: #888; margin-top: 4px; text-align: center; background: #f9f9f9; padding: 4px; border-radius: 4px; border: 1px solid #eee;">TOP TABLE X18<br><b style="color:#444">${valTopTable || 'Xiaomi 18 Pro Series'}</b></div>
+                    <div class="subcat-content" style="display: none; font-size: 0.7rem; color: #888; margin-top: 4px; text-align: center; background: #f9f9f9; padding: 4px; border-radius: 4px; border: 1px solid #eee;">TOP TABLE X18<br><b style="color:#444">${window.escapeHtml(valTopTable || 'Xiaomi 18 Pro Series')}</b></div>
                 </div>
             `;
         }
@@ -1025,7 +1044,7 @@ window.renderTiendasGrid = function() {
                     </div>
                     <span style="font-size: 0.8rem; font-weight: bold; margin-top: 4px; color: #0284c7;">${valColumna}</span>
                     <span style="font-size: 0.65rem; color: #0284c7; font-weight: 600;">Columna</span>
-                    <div class="subcat-content" style="display: none; font-size: 0.7rem; color: #888; margin-top: 4px; text-align: center; background: #f0f9ff; padding: 4px; border-radius: 4px; border: 1px solid #bae6fd;">Lightbox Column<br><b style="color:#0369a1">${valLightboxColumn || 'Xiaomi 18 Pro Series'}</b></div>
+                    <div class="subcat-content" style="display: none; font-size: 0.7rem; color: #888; margin-top: 4px; text-align: center; background: #f0f9ff; padding: 4px; border-radius: 4px; border: 1px solid #bae6fd;">Lightbox Column<br><b style="color:#0369a1">${window.escapeHtml(valLightboxColumn || 'Xiaomi 18 Pro Series')}</b></div>
                 </div>
             `;
         }
@@ -1041,7 +1060,7 @@ window.renderTiendasGrid = function() {
                     </div>
                     <span style="font-size: 0.8rem; font-weight: bold; margin-top: 4px; color: #7c3aed;">${valWall}</span>
                     <span style="font-size: 0.65rem; color: #7c3aed; font-weight: 600;">Wall${valTamanoWall ? ` · ${escapeHtml(valTamanoWall)}` : ''}</span>
-                    <div class="subcat-content" style="display: none; font-size: 0.7rem; color: #888; margin-top: 4px; text-align: center; background: #f5f3ff; padding: 4px; border-radius: 4px; border: 1px solid #ddd6fe;">${valTamanoWall ? `Tamaño wall: <b style="color:#6d28d9">${escapeHtml(valTamanoWall)}</b><br>` : ''}Lightbox Wall<br><b style="color:#6d28d9">${valLightboxWall || 'Xiaomi 18 Pro Series'}</b></div>
+                    <div class="subcat-content" style="display: none; font-size: 0.7rem; color: #888; margin-top: 4px; text-align: center; background: #f5f3ff; padding: 4px; border-radius: 4px; border: 1px solid #ddd6fe;">${valTamanoWall ? `Tamaño wall: <b style="color:#6d28d9">${escapeHtml(valTamanoWall)}</b><br>` : ''}Lightbox Wall<br><b style="color:#6d28d9">${window.escapeHtml(valLightboxWall || 'Xiaomi 18 Pro Series')}</b></div>
                 </div>
             `;
         }
@@ -1074,8 +1093,8 @@ window.renderTiendasGrid = function() {
             const amName = (typeof window.getStoreAMName === 'function') ? window.getStoreAMName(t) : (t.am || '');
             html += `
                 <div style="margin-top: 8px; font-size: 0.8rem; color: #666; border-top: 1px dashed #eee; padding-top: 5px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 4px;">
-                    <span><i class="fas fa-user-circle"></i> ${t.usuario || t.owner}</span>
-                    <span style="font-size: 0.73rem; color: #475569; background: #f1f5f9; padding: 1px 7px; border-radius: 4px; border: 1px solid #e2e8f0;">AM: <b style="color: #0f172a;">${amName}</b> (${storeZone})</span>
+                    <span><i class="fas fa-user-circle"></i> ${window.escapeHtml(t.usuario || t.owner)}</span>
+                    <span style="font-size: 0.73rem; color: #475569; background: #f1f5f9; padding: 1px 7px; border-radius: 4px; border: 1px solid #e2e8f0;">AM: <b style="color: #0f172a;">${window.escapeHtml(amName)}</b> (${safeStoreZone})</span>
                 </div>
             `;
         }
@@ -3500,7 +3519,7 @@ window.submitResolution = async function() {
             // Recargar dashboard para actualizar métricas y tabla
             await loadDashboard();
         } else {
-            alert('Error al resolver la incidencia: ' + (res.error || 'Error desconocido'));
+            alert('Error al resolver la incidencia: ' + ((res && (res.message || res.error)) || 'Error desconocido'));
             submitBtn.disabled = false;
             submitBtn.textContent = originalText;
         }
@@ -3654,20 +3673,23 @@ window.renderHistorialRows = function(items, isLanzamientos) {
         const hideUsuario = !isAdmin;
         const hideAcciones = isLanzamientos;
         
+        let estadoLabelHtml = '';
         if (isLanzamientos && rawEst === 'pendiente') {
-            estadoLabel = `<span style="color:#faad14; font-weight:600;"><i class="fas fa-clock"></i> Pendiente</span>`;
+            estadoLabelHtml = `<span style="color:#faad14; font-weight:600;"><i class="fas fa-clock"></i> Pendiente</span>`;
             statusClass = ''; 
         } else if (isLanzamientos && (rawEst === 'realizado' || rawEst === 'realizada')) {
-            estadoLabel = `<span style="color:#2ecc71; font-weight:600;"><i class="fas fa-check-circle"></i> Realizada</span>`;
+            estadoLabelHtml = `<span style="color:#2ecc71; font-weight:600;"><i class="fas fa-check-circle"></i> Realizada</span>`;
             statusClass = '';
+        } else {
+            estadoLabelHtml = window.escapeHtml(estadoLabel);
         }
         
         row.innerHTML = `
-            <td style="padding: 12px;">${refVal}</td>
-            <td style="padding: 12px; display: ${hideUsuario ? 'none' : ''};">${usuarioVal}</td>
-            <td style="padding: 12px;">${cuentaVal}</td>
-            <td style="padding: 12px;">${tiendaVal}</td>
-            <td style="padding: 12px; ${statusClass}">${estadoLabel}</td>
+            <td style="padding: 12px;">${window.escapeHtml(refVal)}</td>
+            <td style="padding: 12px; display: ${hideUsuario ? 'none' : ''};">${window.escapeHtml(usuarioVal)}</td>
+            <td style="padding: 12px;">${window.escapeHtml(cuentaVal)}</td>
+            <td style="padding: 12px;">${window.escapeHtml(tiendaVal)}</td>
+            <td style="padding: 12px; ${statusClass}">${estadoLabelHtml}</td>
             <td style="padding: 12px; text-align:center; display: ${hideAcciones ? 'none' : 'flex'}; gap:5px; justify-content:center; align-items:center;"></td>
         `;
         
@@ -3919,9 +3941,14 @@ async function hashPassword(password) {
 // --- Authentication ---
 async function handleLogin(e) {
     e.preventDefault();
+    if (window._isLoggingIn) return;
+    window._isLoggingIn = true;
+
     const email = document.getElementById('login-usuario').value;
     const pass = document.getElementById('login-password').value;
     const errorMsg = document.getElementById('login-error');
+    const submitBtn = loginForm ? loginForm.querySelector('button[type="submit"]') : null;
+    if (submitBtn) submitBtn.disabled = true;
 
     errorMsg.textContent = 'Verificando...';
 
@@ -3959,6 +3986,9 @@ async function handleLogin(e) {
     } catch (err) {
         errorMsg.textContent = 'Error de conexión con el servidor (Revisa el despliegue)';
         console.error('Error en login:', err);
+    } finally {
+        window._isLoggingIn = false;
+        if (submitBtn) submitBtn.disabled = false;
     }
 }
 
@@ -5426,7 +5456,7 @@ async function submitFinalReport(event, type) {
                         if (adminEmail) {
                             callApi({
                                 action: 'sendMessage',
-                                remitente: 'Sistema',
+                                remitente: APP_CONFIG.currentUser?.email || APP_CONFIG.currentUser?.usuario || '',
                                 destinatario: adminEmail,
                                 mensaje: 'NUEVA INCIDENCIA ABIERTA: ' + nombreUsu + ' acaba de abrir un reporte de ' + cat + ' en ' + tiend + '. Por favor, revísalo para responder lo antes posible.'
                             }).catch(err => console.warn('Error enviando aviso a admin:', err));
@@ -5756,17 +5786,26 @@ function fillSelect(id, set, defaultText) {
 
 async function loadLaunches() {
     const selector = document.getElementById('launch-selector');
-    
-    // OPTIMIZACIÓN: Reusar caché si existe
-    let launches = APP_CONFIG.launches;
-    if (!launches || launches.length === 0) {
-        launches = await callApi({ action: 'getLaunches' });
+
+    // OPTIMIZACIÓN: Reusar caché solo si es un array válido no vacío
+    let launches = Array.isArray(APP_CONFIG.launches) ? APP_CONFIG.launches : [];
+    if (launches.length === 0) {
+        const res = await callApi({ action: 'getLaunches' });
+        if (!Array.isArray(res)) {
+            APP_CONFIG.launches = [];
+            if (selector) selector.innerHTML = '';
+            const errMsg = (res && (res.message || res.error)) || 'No se pudieron cargar los lanzamientos';
+            console.warn('Error cargando lanzamientos:', errMsg);
+            if (typeof window.showToast === 'function') window.showToast(errMsg, 'error');
+            return;
+        }
+        launches = res;
         APP_CONFIG.launches = launches;
     }
-    
+
     if (selector) selector.innerHTML = '';
-    
-    if (!launches || launches.length === 0) {
+
+    if (launches.length === 0) {
         return;
     }
 
@@ -5868,7 +5907,7 @@ window.updateLaunchCascade = function() {
     let tiendas = APP_CONFIG.currentUser ? (APP_CONFIG.currentUser.tiendas || []) : [];
 
     // First filter by launch
-    if (launchVal !== 'all' && APP_CONFIG.launches) {
+    if (launchVal !== 'all' && Array.isArray(APP_CONFIG.launches)) {
         const launch = APP_CONFIG.launches.find(l => {
             const keys = Object.keys(l);
             let pKey = keys.find(k => k.toLowerCase().includes('producto') || k.toLowerCase().includes('nombre') || k.toLowerCase().includes('dispositivo'));
@@ -5926,15 +5965,20 @@ window.loadLaunchStores = async function() {
             usuario: isAdmin ? '' : (APP_CONFIG.currentUser.email || APP_CONFIG.currentUser.usuario),
             lanzamiento: launchFilter === 'all' ? '' : launchFilter
         });
-        const statuses = (res && res.statuses && typeof res.statuses === 'object')
+        if (!res || res.success === false) {
+            const errMsg = (res && (res.message || res.error)) || 'No se pudieron cargar los estados de lanzamiento.';
+            grid.innerHTML = `<p style="color:#cf1322; padding:12px; background:#fff1f0; border:1px solid #ffa39e; border-radius:8px;">Error al cargar lanzamientos: ${window.escapeHtml(errMsg)}</p>`;
+            return;
+        }
+        const statuses = (res.statuses && typeof res.statuses === 'object')
             ? res.statuses
-            : (res && res.success === undefined && typeof res === 'object' ? res : {});
+            : (res.success === undefined && typeof res === 'object' ? res : {});
         
         const myStores = APP_CONFIG.currentUser.tiendas || [];
         let tiendas = [];
         
         // 1. Obtener las tiendas permitidas según APP_CONFIG.launches (cruzando con myStores)
-        if (APP_CONFIG.launches && APP_CONFIG.launches.length > 0) {
+        if (Array.isArray(APP_CONFIG.launches) && APP_CONFIG.launches.length > 0) {
             const allAllowedStores = new Set();
             const allAllowedAccounts = new Set();
             let hasAtLeastOneFilter = false;
@@ -6435,10 +6479,10 @@ window.submitLaunch = async function(event) {
                             if (adminEmail) {
                                 callApi({
                                     action: 'sendMessage',
-                                    remitente: 'Sistema',
+                                    remitente: APP_CONFIG.currentUser?.email || APP_CONFIG.currentUser?.usuario || '',
                                     destinatario: adminEmail,
                                     mensaje: 'NUEVA INCIDENCIA ABIERTA: ' + nombreUsu + ' acaba de abrir un reporte de ' + cat + ' en ' + tiend + '. Por favor, revisalo para responder lo antes posible.'
-                                });
+                                }).catch(err => console.warn('Error enviando aviso a admin:', err));
                             }
                         }
                     }
@@ -6541,14 +6585,14 @@ window.openLaunchValidationEditor = function(meta, mode) {
     
     // Lógica fotos actuales
     if (meta.fotos && currPhotos) {
-        const urls = meta.fotos.split(/[\n,]+/).map(u => u.trim()).filter(Boolean);
+        const urls = meta.fotos.split(/[\n,]+/).map(u => window.sanitizeUrl(u)).filter(Boolean);
         if (urls.length > 0) {
             currPhotos.innerHTML = `<p style="font-size:11px; margin:0 0 5px; font-weight:600; color:#666;">Fotografías Actuales:</p>`;
             const grid = document.createElement('div');
             grid.className = 'modal-photo-grid';
             grid.innerHTML = urls.map(u => {
-                const final = window.getGoogleDriveThumbnail(u);
-                return `<img src="${final}" style="width:60px; height:60px; object-fit:cover; border-radius:4px; cursor:pointer; border:1px solid #ccc;" onclick="window.open('${u}','_blank')" title="Ver original"/>`;
+                const safeThumb = window.sanitizeUrl(window.getGoogleDriveThumbnail(u)) || u;
+                return `<img src="${window.escapeHtml(safeThumb)}" style="width:60px; height:60px; object-fit:cover; border-radius:4px; cursor:pointer; border:1px solid #ccc;" onclick="window.open('${window.escapeHtml(window.escapeJsString(u))}','_blank','noopener,noreferrer')" title="Ver original"/>`;
             }).join('');
             currPhotos.appendChild(grid);
         }
@@ -6616,11 +6660,15 @@ window.handleEditValPhotoUpload = async function(input) {
             });
             
             if (res && res.success) {
-                window.editValPhotosBuffer.push(res.url);
-                const thumb = document.createElement('div');
-                thumb.style.cssText = 'width:50px; height:50px; background:#eee; position:relative; border-radius:4px; border:1px solid #2ecc71; overflow:hidden;';
-                thumb.innerHTML = `<img src="${window.getGoogleDriveThumbnail(res.url)}" style="width:100%; height:100%; object-fit:cover;">`;
-                container.appendChild(thumb);
+                const safeOrigUrl = window.sanitizeUrl(res.url);
+                if (safeOrigUrl) {
+                    window.editValPhotosBuffer.push(safeOrigUrl);
+                    const safeThumb = window.sanitizeUrl(window.getGoogleDriveThumbnail(safeOrigUrl)) || safeOrigUrl;
+                    const thumb = document.createElement('div');
+                    thumb.style.cssText = 'width:50px; height:50px; background:#eee; position:relative; border-radius:4px; border:1px solid #2ecc71; overflow:hidden;';
+                    thumb.innerHTML = `<img src="${window.escapeHtml(safeThumb)}" style="width:100%; height:100%; object-fit:cover;">`;
+                    container.appendChild(thumb);
+                }
             }
         } catch (e) {
             console.error(e);
@@ -6675,7 +6723,7 @@ window.handleEditValidationSubmit = async function(e) {
             // Recargar dashboard para ver cambios
             await loadDashboard();
         } else {
-            alert("Error al guardar cambios: " + (res.error || "Desconocido"));
+            alert("Error al guardar cambios: " + ((res && (res.message || res.error)) || "Desconocido"));
         }
     } catch (err) {
         console.error(err);
@@ -6707,7 +6755,7 @@ window.deleteLaunchValidationHandler = async function(id) {
             const histModal = document.getElementById('historial-modal');
             if (histModal) histModal.style.display = 'none';
         } else {
-            alert("Error al borrar: " + (res.error || "Desconocido"));
+            alert("Error al borrar: " + ((res && (res.message || res.error)) || "Desconocido"));
         }
     } catch (e) {
         console.error(e);
@@ -6967,7 +7015,7 @@ function triggerNotificationAlert(alerts) {
             title = 'NUEVA INCIDENCIA REGISTRADA 🚨';
             iconClass = 'fa-exclamation-triangle';
             iconColor = '#ff4d4f';
-            msgHtml = `Nueva incidencia en <strong>"${item.tienda}"</strong> (${item.tipo}) registrada por <strong>${item.usuario}</strong>.`;
+            msgHtml = `Nueva incidencia en <strong>"${window.escapeHtml(item.tienda)}"</strong> (${window.escapeHtml(item.tipo)}) registrada por <strong>${window.escapeHtml(item.usuario)}</strong>.`;
             plainText = `Nueva incidencia en ${item.tienda} (${item.tipo}) registrada por ${item.usuario}.`;
         } else {
             const newState = String(item.newState || '').toUpperCase();
@@ -6984,7 +7032,7 @@ function triggerNotificationAlert(alerts) {
                 iconClass = 'fa-sync-alt';
                 iconColor = '#1890ff';
             }
-            msgHtml = `Tu incidencia en <strong>"${item.tienda}"</strong> pasó de <span style="opacity:0.7;">${item.oldState}</span> a <strong>${item.newState}</strong>.`;
+            msgHtml = `Tu incidencia en <strong>"${window.escapeHtml(item.tienda)}"</strong> pasó de <span style="opacity:0.7;">${window.escapeHtml(item.oldState)}</span> a <strong>${window.escapeHtml(item.newState)}</strong>.`;
             plainText = `Tu incidencia en "${item.tienda}" pasó a ${item.newState}.`;
         }
 
@@ -7005,17 +7053,18 @@ function triggerNotificationAlert(alerts) {
             try { navigator.vibrate([150, 75, 150]); } catch(e) {}
         }
 
+        const safeReportIdJs = item.reportId ? window.escapeHtml(window.escapeJsString(item.reportId)) : '';
         const toast = document.createElement('div');
         toast.className = 'premium-toast';
         toast.style.borderLeftColor = iconColor;
         toast.innerHTML = `
             <div class="toast-icon" style="color: ${iconColor};"><i class="fas ${iconClass}"></i></div>
             <div class="toast-content" style="flex:1;">
-                <div class="toast-title" style="font-weight:700; font-size:13px; margin-bottom:3px; color:var(--mi-black);">${title}</div>
+                <div class="toast-title" style="font-weight:700; font-size:13px; margin-bottom:3px; color:var(--mi-black);">${window.escapeHtml(title)}</div>
                 <div class="toast-text" style="font-size:12px; color:#555; line-height:1.4;">${msgHtml}</div>
                 ${item.reportId ? `
                 <div style="margin-top:8px;">
-                    <button onclick="window.showReportById('${item.reportId}'); this.closest('.premium-toast').remove();" style="background:${iconColor}; color:white; border:none; padding:5px 12px; border-radius:5px; font-size:11px; font-weight:600; cursor:pointer; display:inline-flex; align-items:center; gap:5px; box-shadow: 0 2px 6px rgba(0,0,0,0.15);">
+                    <button onclick="window.showReportById('${safeReportIdJs}'); this.closest('.premium-toast').remove();" style="background:${iconColor}; color:white; border:none; padding:5px 12px; border-radius:5px; font-size:11px; font-weight:600; cursor:pointer; display:inline-flex; align-items:center; gap:5px; box-shadow: 0 2px 6px rgba(0,0,0,0.15);">
                         <i class="fas fa-eye"></i> Ver Incidencia
                     </button>
                 </div>
@@ -7044,8 +7093,9 @@ window.startLiveIncidentWatcher = function() {
     if (window._liveWatcherInterval) return; // Evitar múltiples temporizadores
 
     window._liveWatcherInterval = setInterval(async () => {
-        // Solo ejecutar si hay usuario activo y la pestaña no está minimizada o en reposo profundo
-        if (!APP_CONFIG.currentUser || document.hidden) return;
+        // Solo ejecutar si hay usuario activo, la pestaña es visible y no hay un ciclo en curso
+        if (!APP_CONFIG.currentUser || document.hidden || window._liveWatcherRunning) return;
+        window._liveWatcherRunning = true;
 
         try {
             const isAdmin = isUserAdmin(APP_CONFIG.currentUser);
@@ -7114,6 +7164,8 @@ window.startLiveIncidentWatcher = function() {
             }
         } catch(e) {
             console.warn('Sync de fondo omitido temporalmente:', e);
+        } finally {
+            window._liveWatcherRunning = false;
         }
     }, 45000); // Comprobación cada 45 segundos
 };
@@ -7388,7 +7440,7 @@ window.handleSendMessage = async function(e) {
             // Recargar bandeja automáticamente
             await window.loadUserInbox();
         } else {
-            alert("Error al enviar mensaje: " + (res.error || 'Error desconocido'));
+            alert("Error al enviar mensaje: " + ((res && (res.message || res.error)) || 'Error desconocido'));
         }
     } catch (err) {
         console.error(err);
@@ -7420,14 +7472,15 @@ window.loadUserInbox = async function() {
             window.renderInboxList(window.activeInboxFilter);
             updateNavBadge();
         } else {
-            if (list) list.innerHTML = '<p style="color:red; text-align:center; font-size:12px;">Error cargando bandeja.</p>';
+            const errReason = (res && (res.message || res.error)) || 'Error cargando bandeja.';
+            if (list) list.innerHTML = `<p style="color:red; text-align:center; font-size:12px;">${window.escapeHtml(errReason)}</p>`;
         }
     } catch (err) {
         console.error("Error crítico en inbox loader:", err);
         if (list) list.innerHTML = `
             <div style="text-align:center; padding:20px; color:#cf1322; font-size:12px; background:#fff1f0; border:1px solid #ffa39e; border-radius:8px; margin:10px;">
                 <i class="fas fa-exclamation-circle" style="font-size:20px; margin-bottom:8px;"></i><br>
-                <strong>Error de Conexión:</strong><br>${err.message || err.toString()}<br>
+                <strong>Error de Conexión:</strong><br>${window.escapeHtml(err.message || err.toString())}<br>
                 <small style="color:#888; margin-top:5px; display:block;">Por favor reporta esta traza técnica.</small>
             </div>
         `;
@@ -7926,9 +7979,11 @@ if ('serviceWorker' in navigator) {
             // Comprobación activa de versión nueva: cada 5 min y al volver a primer plano.
             // Clave para quienes usan la app instalada (APK/PWA) y la dejan abierta mucho tiempo,
             // ya que si nunca se cierra la pestaña, el navegador no comprueba solo si hay una versión nueva.
-            setInterval(() => reg.update(), 5 * 60 * 1000);
+            setInterval(() => reg.update().catch(err => console.warn('SW update check skipped:', err)), 5 * 60 * 1000);
             document.addEventListener('visibilitychange', () => {
-                if (document.visibilityState === 'visible') reg.update();
+                if (document.visibilityState === 'visible') {
+                    reg.update().catch(err => console.warn('SW update check skipped:', err));
+                }
             });
 
         }).catch(err => {
@@ -8037,7 +8092,7 @@ window.addEventListener('beforeinstallprompt', (e) => {
     const installBtn = document.getElementById('install-app-btn');
     if (installBtn) {
         installBtn.style.display = 'block';
-        installBtn.addEventListener('click', async () => {
+        installBtn.onclick = async () => {
             if (deferredPrompt) {
                 deferredPrompt.prompt();
                 const { outcome } = await deferredPrompt.userChoice;
@@ -8046,7 +8101,7 @@ window.addEventListener('beforeinstallprompt', (e) => {
                 }
                 deferredPrompt = null;
             }
-        });
+        };
     }
 });
 
@@ -9352,7 +9407,7 @@ window.renderPendingImeisStoresList = function(list) {
 
     list.forEach(item => {
         const s = item.store;
-        const safeNombre = String(s.nombre || '').replace(/'/g, "\\'");
+        const safeNombreJs = window.escapeHtml(window.escapeJsString(s.nombre || ''));
         const card = document.createElement('div');
         card.className = 'pending-store-item';
         card.onclick = () => window.selectPendingStoreAndNavigate(s.nombre);
@@ -9363,20 +9418,20 @@ window.renderPendingImeisStoresList = function(list) {
         card.innerHTML = `
             <div style="flex: 1; min-width: 0;">
                 <div class="store-title">
-                    <span>${s.nombre}</span>
-                    <span style="font-size: 10px; background: #f0f2f5; color: #555; padding: 2px 7px; border-radius: 4px; font-weight: 600;">${s.cuenta || ''}</span>
+                    <span>${window.escapeHtml(s.nombre || '')}</span>
+                    <span style="font-size: 10px; background: #f0f2f5; color: #555; padding: 2px 7px; border-radius: 4px; font-weight: 600;">${window.escapeHtml(s.cuenta || '')}</span>
                 </div>
                 <div class="store-meta">
-                    ${rmsText ? `<span><i class="fas fa-barcode" style="color: #999;"></i> ${rmsText}</span>` : ''}
+                    ${rmsText ? `<span><i class="fas fa-barcode" style="color: #999;"></i> ${window.escapeHtml(rmsText)}</span>` : ''}
                     <span><i class="fas fa-table" style="color: #999;"></i> ${item.mesas} mesa${item.mesas > 1 ? 's' : ''}</span>
-                    ${gpvText ? `<span><i class="fas fa-user" style="color: #999;"></i> ${gpvText}</span>` : ''}
+                    ${gpvText ? `<span><i class="fas fa-user" style="color: #999;"></i> ${window.escapeHtml(gpvText)}</span>` : ''}
                 </div>
             </div>
             <div style="display: flex; align-items: center; gap: 10px; flex-shrink: 0;">
                 <span class="pending-store-badge">
                     <i class="fas fa-exclamation-circle"></i> ${item.missingLdus} pendiente${item.missingLdus > 1 ? 's' : ''}
                 </span>
-                <button type="button" class="btn-primary" onclick="event.stopPropagation(); window.selectPendingStoreAndNavigate('${safeNombre}')" style="padding: 7px 14px; font-size: 12px; border-radius: 8px; font-weight: 600; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px;">
+                <button type="button" class="btn-primary" onclick="event.stopPropagation(); window.selectPendingStoreAndNavigate('${safeNombreJs}')" style="padding: 7px 14px; font-size: 12px; border-radius: 8px; font-weight: 600; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px;">
                     <span>Rellenar</span> <i class="fas fa-arrow-right"></i>
                 </button>
             </div>
@@ -10687,10 +10742,43 @@ window.refreshGoogleSheetsStatus = async function() {
 };
 
 window.populateGoogleSheetsFromLocal = async function() {
+    if (!isUserAdmin(APP_CONFIG.currentUser)) {
+        window.showToast('⛔ Solo un administrador puede replicar la hoja maestra en Google Sheets.', 'error');
+        return;
+    }
+
     const btn = document.getElementById('btn-populate-sheets');
     const resultBox = document.getElementById('sheets-populate-result');
 
-    const confirmPopulate = confirm('¿Deseas volcar y replicar toda la base de 6.213 terminales en la pestaña "LDUS DUMMY STOCK" de tu hoja de Google Sheets?');
+    const rows = [];
+    const db = APP_CONFIG.imeiDatabase || {};
+    Object.keys(db).forEach(storeName => {
+        const devs = db[storeName] || [];
+        devs.forEach(d => {
+            rows.push([
+                d.cuenta || '',
+                d.rms || '',
+                storeName,
+                d.numMesas || 1,
+                d.mesa || 'Mesa 1',
+                d.modelo || '',
+                d.imei || '',
+                d.isDummy ? 'Maqueta dummy' : (d.imei ? 'Disponible en tienda' : 'Sin asignar'),
+                '', // otros imei
+                d.observacionCambio || '',
+                d.tipoAccion || '',
+                d.usuario || '',
+                d.fechaModificacion || ''
+            ]);
+        });
+    });
+
+    if (rows.length === 0) {
+        window.showToast('No hay datos en memoria local para transferir.', 'error');
+        return;
+    }
+
+    const confirmPopulate = confirm(`¿Deseas volcar y replicar la base de ${rows.length.toLocaleString('es-ES')} terminales en la pestaña "LDUS DUMMY STOCK" de tu hoja de Google Sheets?`);
     if (!confirmPopulate) return;
 
     if (btn) {
@@ -10706,34 +10794,6 @@ window.populateGoogleSheetsFromLocal = async function() {
     }
 
     try {
-        const rows = [];
-        const db = APP_CONFIG.imeiDatabase || {};
-        
-        Object.keys(db).forEach(storeName => {
-            const devs = db[storeName] || [];
-            devs.forEach(d => {
-                rows.push([
-                    d.cuenta || '',
-                    d.rms || '',
-                    storeName,
-                    d.numMesas || 1,
-                    d.mesa || 'Mesa 1',
-                    d.modelo || '',
-                    d.imei || '',
-                    d.isDummy ? 'Maqueta dummy' : (d.imei ? 'Disponible en tienda' : 'Sin asignar'),
-                    '', // otros imei
-                    d.observacionCambio || '',
-                    d.tipoAccion || '',
-                    d.usuario || '',
-                    d.fechaModificacion || ''
-                ]);
-            });
-        });
-
-        if (rows.length === 0) {
-            throw new Error('No hay datos en memoria local para transferir.');
-        }
-
         const CHUNK_SIZE = 1500;
         const totalChunks = Math.ceil(rows.length / CHUNK_SIZE);
         let uploaded = 0;
@@ -10745,12 +10805,16 @@ window.populateGoogleSheetsFromLocal = async function() {
             }
             const res = await callApi({
                 action: 'initLdusStockSheet',
+                stagingMode: true,
+                chunkIndex: i,
+                isFinalChunk: (i === totalChunks - 1),
                 clearExisting: (i === 0),
+                confirmClear: (i === 0),
                 rows: chunk
             });
 
             if (!res || !res.success) {
-                throw new Error(res ? res.message : 'Error en la subida del bloque ' + (i + 1));
+                throw new Error((res && (res.message || res.error)) || ('Error en la subida del bloque ' + (i + 1)));
             }
             uploaded += chunk.length;
         }
@@ -10765,13 +10829,14 @@ window.populateGoogleSheetsFromLocal = async function() {
         window.refreshGoogleSheetsStatus();
     } catch (err) {
         console.error('Error poblando Google Sheets:', err);
+        const safeErrMsg = window.escapeHtml(err && err.message ? err.message : String(err));
         if (resultBox) {
             resultBox.style.background = '#fff2f0';
             resultBox.style.border = '1px solid #ffccc7';
             resultBox.style.color = '#cf1322';
-            resultBox.innerHTML = `<strong>❌ Error al volcar datos:</strong><br>${err.message}<br><small>También puedes importar el archivo Excel <em>Control IMEI Copy (1).xlsx</em> en tu Google Sheet como pestaña 'LDUS DUMMY STOCK'.</small>`;
+            resultBox.innerHTML = `<strong>❌ Error al volcar datos:</strong><br>${safeErrMsg}<br><small>También puedes importar el archivo Excel en tu Google Sheet como pestaña 'LDUS DUMMY STOCK'.</small>`;
         }
-        window.showToast('Error volcando a Google Sheets: ' + err.message, 'error');
+        window.showToast('Error volcando a Google Sheets: ' + (err && err.message ? err.message : err), 'error');
     } finally {
         if (btn) {
             btn.disabled = false;
@@ -11113,10 +11178,23 @@ window.loadDevolucionesData = async function() {
 
     try {
         const res = await callApi({ action: 'getDevoluciones' });
-        if (res && res.success && Array.isArray(res.records)) {
+        if (!res || res.success === false) {
+            const errMsg = (res && (res.message || res.error)) || 'Respuesta negativa del servidor';
+            if (container) {
+                container.innerHTML = `
+                    <div style="text-align: center; padding: 2.5rem 1rem; color: #cf1322;">
+                        <i class="fas fa-exclamation-triangle" style="font-size: 28px; margin-bottom: 8px; display: block;"></i>
+                        Error al cargar devoluciones desde Google Sheets: ${window.escapeHtml(errMsg)}
+                    </div>
+                `;
+            }
+            return;
+        }
+        if (Array.isArray(res.records) && res.records.length > 0) {
             window.currentDevolucionesList = res.records;
             window.renderDevolucionesTable(window.currentDevolucionesList);
         } else {
+            window.currentDevolucionesList = [];
             if (container) {
                 container.innerHTML = `
                     <div style="text-align: center; padding: 3rem 1rem; color: #999;">
@@ -11131,7 +11209,7 @@ window.loadDevolucionesData = async function() {
             container.innerHTML = `
                 <div style="text-align: center; padding: 2.5rem 1rem; color: #cf1322;">
                     <i class="fas fa-exclamation-triangle" style="font-size: 28px; margin-bottom: 8px; display: block;"></i>
-                    Error al cargar devoluciones desde Google Sheets: ${err.message || err}
+                    Error al cargar devoluciones desde Google Sheets: ${window.escapeHtml(err.message || err)}
                 </div>
             `;
         }
@@ -11172,18 +11250,20 @@ window.renderDevolucionesTable = function(records) {
 
     let rowsHtml = '';
     records.forEach(r => {
+        const safeTipo = window.escapeHtml(r.tipoProducto || 'LDU');
+        const imeiCell = r.imei ? window.escapeHtml(r.imei) : '<span style="color:#aaa;">(Sin IMEI)</span>';
         rowsHtml += `
             <tr style="border-bottom: 1px solid #f0f0f0; font-size: 12px; transition: background 0.15s;" onmouseover="this.style.background='#f8fafc'" onmouseout="this.style.background='white'">
-                <td style="padding: 8px 10px; font-weight: 600; color: #334155;">${r.retailer || '-'}</td>
-                <td style="padding: 8px 10px; font-family: monospace; color: #64748b;">${r.storeCode || '-'}</td>
-                <td style="padding: 8px 10px; font-weight: 600; color: #0f172a;">${r.tienda || '-'}</td>
-                <td style="padding: 8px 10px; font-weight: 700; color: var(--mi-orange);">${r.dispositivo || '-'}</td>
-                <td style="padding: 8px 10px; white-space: nowrap; color: #475569;">${r.fechaCheck || '-'}</td>
-                <td style="padding: 8px 10px; font-family: monospace; color: #333; font-weight: 600;">${r.imei || '<span style="color:#aaa;">(Sin IMEI)</span>'}</td>
-                <td style="padding: 8px 10px;"><span style="background: #fff7ed; color: #c2410c; border: 1px solid #ffedd5; padding: 2px 6px; border-radius: 4px; font-size: 11px; font-weight: 600;">${r.estado || 'Devolución'}</span></td>
-                <td style="padding: 8px 10px; color: #64748b;">${r.mueble || '-'}</td>
-                <td style="padding: 8px 10px; color: #0284c7; font-weight: 500;">${r.devolucionesFF || '-'}</td>
-                <td style="padding: 8px 10px;"><span style="background: ${r.tipoProducto === 'Dummy' ? '#f3f4f6' : '#e0f2fe'}; color: ${r.tipoProducto === 'Dummy' ? '#374151' : '#0369a1'}; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 700;">${r.tipoProducto || 'LDU'}</span></td>
+                <td style="padding: 8px 10px; font-weight: 600; color: #334155;">${window.escapeHtml(r.retailer || '-')}</td>
+                <td style="padding: 8px 10px; font-family: monospace; color: #64748b;">${window.escapeHtml(r.storeCode || '-')}</td>
+                <td style="padding: 8px 10px; font-weight: 600; color: #0f172a;">${window.escapeHtml(r.tienda || '-')}</td>
+                <td style="padding: 8px 10px; font-weight: 700; color: var(--mi-orange);">${window.escapeHtml(r.dispositivo || '-')}</td>
+                <td style="padding: 8px 10px; white-space: nowrap; color: #475569;">${window.escapeHtml(r.fechaCheck || '-')}</td>
+                <td style="padding: 8px 10px; font-family: monospace; color: #333; font-weight: 600;">${imeiCell}</td>
+                <td style="padding: 8px 10px;"><span style="background: #fff7ed; color: #c2410c; border: 1px solid #ffedd5; padding: 2px 6px; border-radius: 4px; font-size: 11px; font-weight: 600;">${window.escapeHtml(r.estado || 'Devolución')}</span></td>
+                <td style="padding: 8px 10px; color: #64748b;">${window.escapeHtml(r.mueble || '-')}</td>
+                <td style="padding: 8px 10px; color: #0284c7; font-weight: 500;">${window.escapeHtml(r.devolucionesFF || '-')}</td>
+                <td style="padding: 8px 10px;"><span style="background: ${r.tipoProducto === 'Dummy' ? '#f3f4f6' : '#e0f2fe'}; color: ${r.tipoProducto === 'Dummy' ? '#374151' : '#0369a1'}; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 700;">${safeTipo}</span></td>
             </tr>
         `;
     });
@@ -13658,9 +13738,9 @@ window.renderRetailSlot = function({
     `;
 };
 
-window.renderRetailTray = function(title, slotsHtml) {
+window.renderRetailTray = function(title, slotsHtml, extraClass = '') {
     return `
-        <div class="retail-3d-tray">
+        <div class="retail-3d-tray${extraClass ? ' ' + extraClass : ''}">
             ${title ? `<div class="retail-3d-tray-header"><i class="fas fa-layer-group" style="color: var(--mi-orange);"></i> ${title}</div>` : ''}
             <div class="retail-3d-tray-devices">
                 ${slotsHtml}
@@ -15490,11 +15570,13 @@ window.renderVisualTableMockup = function(clusterId) {
                 ${window.renderRetailSlot({ model: 'Xiaomi 18 Pro', badgeColor: 'orange', typeBadge: 'Hero LDU', deviceType: 'phone', color: 'gold', specs: 'Xiaomi 18 Pro · LDU con peana', isHero: true })}
                 ${window.renderRetailSlot({ model: 'Dummy Xiaomi 18 Pro', badgeColor: 'green', typeBadge: 'Dummy', deviceType: 'phone', color: 'gold', specs: 'Dummy Xiaomi 18 Pro (En peana)', isHero: true })}
             `)}
-            ${window.renderRetailTray('Bloque 3 · Serie 17T + Watch 5 + Clip', `
+            ${window.renderRetailTray('Clip · Sel.', `
+                ${window.renderRetailSlot({ model: 'Xiaomi Clip', badgeColor: 'orange', typeBadge: 'Nuevo', deviceType: 'buds', color: 'gold', specs: 'Xiaomi Clip (Nuevo · Solo tiendas seleccionadas: 57 ECI / 51 MM)' })}
+            `, 'retail-3d-tray-compact')}
+            ${window.renderRetailTray('Bloque 3 · Serie 17T + Watch 5', `
                 ${window.renderRetailSlot({ model: 'Xiaomi 17T Pro', badgeColor: 'orange', typeBadge: 'LDU', deviceType: 'phone', color: 'blue', specs: 'Xiaomi 17T Pro Blue' })}
                 ${window.renderRetailSlot({ model: 'Xiaomi 17T', badgeColor: 'orange', typeBadge: 'LDU', deviceType: 'phone', color: 'purple', specs: 'Xiaomi 17T Purple' })}
-                ${window.renderRetailSlot({ model: 'Xiaomi Watch 5', badgeColor: 'orange', typeBadge: 'Wear', deviceType: 'watch', color: 'black', specs: 'Xiaomi Watch 5 (Transición desde Smart Band 10 Pro · Pendiente LDU)' })}
-                ${window.renderRetailSlot({ model: 'Xiaomi Clip', badgeColor: 'orange', typeBadge: 'Nuevo', deviceType: 'buds', color: 'gold', specs: 'Xiaomi Clip (Nuevo · Solo tiendas seleccionadas: 57 ECI / 51 MM)' })}
+                ${window.renderRetailSlot({ model: 'Xiaomi Watch 5', badgeColor: 'orange', typeBadge: 'Wear', deviceType: 'watch', color: 'black', specs: 'Xiaomi Watch 5 (Sustituye a Xiaomi Smart Band 10 Pro)' })}
             `)}
             ${window.renderRetailTray('Bloque 4 · Familia Redmi Note 17 Pro', `
                 ${window.renderRetailSlot({ model: 'RN 17 Pro Max 5G', badgeColor: 'orange', typeBadge: 'LDU', deviceType: 'phone', color: 'white-orange', specs: 'RN 17 Pro Max 5G White & Orange' })}
@@ -15538,9 +15620,9 @@ window.renderVisualTableMockup = function(clusterId) {
                         <strong style="color: var(--mi-orange); display: block; margin-bottom: 2px;"><i class="fas fa-info-circle"></i> Reglas Guía X18 (1 Mesa):</strong>
                         • <b>Xiaomi 18 Pro Max + Dummy</b> y <b>Xiaomi 18 Pro + Dummy</b> con Top Table Oficial 3D en el separador central (ON/OFF en barra superior)<br>
                         • <b>Top Table Doble Cara:</b> Frontal Xiaomi 18 Pro / Posterior Redmi Note 17 Series<br>
-                        • En Bloque 3 se expone <b>Xiaomi Watch 5</b> (transición desde Smart Band 10 Pro; pendiente recibir LDUs wearables)<br>
-                        • Se incorpora <b>Xiaomi Clip</b> (Nuevo · Display 4.5 KSP) solo en tiendas seleccionadas (57 ECI + 51 MM)<br>
-                        • <span style="color:#dc2626; font-weight:700;">Devolución a central:</span> Xiaomi 17 Ultra, Xiaomi 17, Xiaomi Band 10 y Xiaomi Buds 6
+                        • En Bloque 3 se expone <b>Xiaomi Watch 5</b> (sustituye a Xiaomi Smart Band 10 Pro)<br>
+                        • Se incorpora <b>Xiaomi Clip</b> (Nuevo · Posición independiente frontal · Display 4.5 KSP) solo en tiendas seleccionadas (57 ECI + 51 MM)<br>
+                        • <span style="color:#dc2626; font-weight:700;">Devolución a central (pág. 34):</span> Xiaomi 17 Ultra, Xiaomi 17, Xiaomi Smart Band 10 Pro y Xiaomi Buds 6
                     </div>
                 </div>
 
@@ -15560,16 +15642,18 @@ window.renderVisualTableMockup = function(clusterId) {
                 ${window.renderRetailSlot({ model: 'Xiaomi 18 Pro', badgeColor: 'orange', typeBadge: 'Hero LDU', deviceType: 'phone', color: 'gold', specs: 'Xiaomi 18 Pro · LDU con peana', isHero: true })}
                 ${window.renderRetailSlot({ model: 'Dummy Xiaomi 18 Pro', badgeColor: 'green', typeBadge: 'Dummy', deviceType: 'phone', color: 'gold', specs: 'Dummy Xiaomi 18 Pro', isHero: true })}
             `)}
-            ${window.renderRetailTray('Bloque 3 · Xiaomi 17T Pro + Watch S5 + Clip', `
+            ${window.renderRetailTray('Clip · Sel.', `
+                ${window.renderRetailSlot({ model: 'Xiaomi Clip', badgeColor: 'orange', typeBadge: 'Nuevo', deviceType: 'buds', color: 'gold', specs: 'Xiaomi Clip (Nuevo · Solo tiendas seleccionadas: 57 ECI / 51 MM)' })}
+            `, 'retail-3d-tray-compact')}
+            ${window.renderRetailTray('Bloque 3 · Xiaomi 17T Pro + Watch S5', `
                 ${window.renderRetailSlot({ model: 'Xiaomi 17T Pro', badgeColor: 'orange', typeBadge: 'LDU', deviceType: 'phone', color: 'blue', specs: 'Xiaomi 17T Pro Blue' })}
                 ${window.renderRetailSlot({ model: 'Xiaomi Watch S5 46mm', badgeColor: 'orange', typeBadge: 'Wear', deviceType: 'watch', color: 'black', specs: 'Xiaomi Watch S5 46mm' })}
                 ${window.renderRetailSlot({ model: 'Xiaomi Watch S5 41mm', badgeColor: 'orange', typeBadge: 'Nuevo', deviceType: 'watch', color: 'gold', specs: 'Xiaomi Watch S5 41mm (Nuevo · Sustituye a Band 10 Pro · Pendiente LDU)' })}
-                ${window.renderRetailSlot({ model: 'Xiaomi Clip', badgeColor: 'orange', typeBadge: 'Nuevo', deviceType: 'buds', color: 'gold', specs: 'Xiaomi Clip (Nuevo · Solo tiendas seleccionadas)' })}
             `)}
             ${window.renderRetailTray('Bloque 4 · Xiaomi 17T + Dummy 17T + Smart Band 11', `
                 ${window.renderRetailSlot({ model: 'Xiaomi 17T', badgeColor: 'orange', typeBadge: 'LDU', deviceType: 'phone', color: 'purple', specs: 'Xiaomi 17T Purple' })}
                 ${window.renderRetailSlot({ model: 'Xiaomi 17T', badgeColor: 'green', typeBadge: 'Dummy', deviceType: 'phone', color: 'blue', specs: 'Dummy Xiaomi 17T Blue' })}
-                ${window.renderRetailSlot({ model: 'Xiaomi Smart Band 11', badgeColor: 'orange', typeBadge: 'Nuevo', deviceType: 'watch', color: 'black', specs: 'Xiaomi Smart Band 11 (Nuevo · Sustituye a Band 11 Active · Pendiente LDU)' })}
+                ${window.renderRetailSlot({ model: 'Xiaomi Smart Band 11', badgeColor: 'orange', typeBadge: 'Nuevo', deviceType: 'watch', color: 'black', specs: 'Xiaomi Smart Band 11 (Nuevo · Sustituye a Band 11 Active)' })}
             `)}
         `;
 
@@ -15665,9 +15749,9 @@ window.renderVisualTableMockup = function(clusterId) {
                     </div>
                     <div style="background: #fff; border: 1px solid #fed7aa; border-radius: 10px; padding: 10px 14px; font-size: 11.5px; color: #7c2d12; line-height: 1.45;">
                         <strong style="color: var(--mi-orange); display: block; margin-bottom: 2px;"><i class="fas fa-info-circle"></i> Reglas Guía X18 (2 Mesas):</strong>
-                        • Mesa 1: <b>Xiaomi 18 Pro Max + Dummy</b> y <b>Xiaomi 18 Pro + Dummy</b> con Top Table Oficial 3D en el separador central (ON/OFF en barra superior), junto a <b>Watch S5 41mm</b>, <b>Xiaomi Clip</b>, <b>Dummy Xiaomi 17T Blue</b> y <b>Smart Band 11</b> (<i>pendiente recibir LDUs wearables, de momento dejamos lo que hay</i>)<br>
+                        • Mesa 1: <b>Xiaomi 18 Pro Max + Dummy</b> y <b>Xiaomi 18 Pro + Dummy</b> con Top Table Oficial 3D en el separador central (ON/OFF en barra superior), junto a <b>Xiaomi Clip</b> (3ª posición independiente), <b>Watch S5 41mm</b> (<i>pendiente recibir LDU</i>), <b>Dummy Xiaomi 17T Blue</b> y <b>Smart Band 11</b><br>
                         • <b>Top Table Doble Cara:</b> Frontal Xiaomi 18 Pro / Posterior Redmi Note 17 Series<br>
-                        • Cara Posterior Mesa 1: se incorpora <b>REDMI Watch 6 Active</b> en Bloque 2 (RN 17 Pro 5G). <span style="color:#dc2626; font-weight:700;">Devolución a central (pág. 34):</span> Xiaomi 17 Ultra, Xiaomi 17, Band 10, Watch 5, Buds 6 y Redmi Watch 6 Active sobrante.<br>
+                        • Cara Posterior Mesa 1: se incorpora <b>REDMI Watch 6 Active</b> en Bloque 2 (RN 17 Pro 5G). <span style="color:#dc2626; font-weight:700;">Devolución a central (pág. 34):</span> Xiaomi 17 Ultra, Xiaomi 17, Smart Band 10, Watch S4, Watch 5 y Buds 6.<br>
                         • Mesa 2: disponible en <b>05. Con Pad 8</b> (Variante A) y <b>06. Con Pad 8 Pro</b> (Variante B)
                     </div>
                 </div>
@@ -15725,10 +15809,12 @@ window.renderVisualTableMockup = function(clusterId) {
                 ${window.renderRetailSlot({ model: 'Xiaomi 18 Pro', badgeColor: 'orange', typeBadge: 'Hero LDU', deviceType: 'phone', color: 'gold', specs: 'Xiaomi 18 Pro · LDU con peana', isHero: true })}
                 ${window.renderRetailSlot({ model: 'Dummy Xiaomi 18 Pro', badgeColor: 'green', typeBadge: 'Dummy', deviceType: 'phone', color: 'gold', specs: 'Dummy Xiaomi 18 Pro', isHero: true })}
             `)}
-            ${window.renderRetailTray('Bloque 3 · Xiaomi 17T Pro + Watch S5 46mm + Clip', `
+            ${window.renderRetailTray('Clip · Sel.', `
+                ${window.renderRetailSlot({ model: 'Xiaomi Clip', badgeColor: 'orange', typeBadge: 'Nuevo', deviceType: 'buds', color: 'gold', specs: 'Xiaomi Clip (Nuevo · Display 4.5 KSP · Solo tiendas seleccionadas)' })}
+            `, 'retail-3d-tray-compact')}
+            ${window.renderRetailTray('Bloque 3 · Xiaomi 17T Pro + Watch S5 46mm', `
                 ${window.renderRetailSlot({ model: 'Xiaomi 17T Pro', badgeColor: 'orange', typeBadge: 'LDU', deviceType: 'phone', color: 'blue', specs: 'Xiaomi 17T Pro Blue' })}
                 ${window.renderRetailSlot({ model: 'Xiaomi Watch S5 46mm', badgeColor: 'orange', typeBadge: 'Wear', deviceType: 'watch', color: 'black', specs: 'Xiaomi Watch S5 46mm' })}
-                ${window.renderRetailSlot({ model: 'Xiaomi Clip', badgeColor: 'orange', typeBadge: 'Nuevo', deviceType: 'buds', color: 'gold', specs: 'Xiaomi Clip (Nuevo · Display 4.5 KSP · Solo tiendas seleccionadas)' })}
             `)}
             ${window.renderRetailTray('Bloque 4 · Xiaomi 17T + Watch S5 41mm', `
                 ${window.renderRetailSlot({ model: 'Xiaomi 17T', badgeColor: 'orange', typeBadge: 'LDU', deviceType: 'phone', color: 'purple', specs: 'Xiaomi 17T Purple' })}
@@ -15737,17 +15823,17 @@ window.renderVisualTableMockup = function(clusterId) {
         `;
 
         const sideBackC3M1 = `
-            ${window.renderRetailTray('Bloque 1 · Xiaomi 17 Ultra + Xiaomi 17', `
+            ${window.renderRetailTray('Bloque 1 · Xiaomi 17 Ultra + Watch S5 45mm', `
                 ${window.renderRetailSlot({ model: 'Xiaomi 17 Ultra', badgeColor: 'orange', typeBadge: 'LDU', deviceType: 'phone', color: 'black', specs: 'Xiaomi 17 Ultra Leica' })}
-                ${window.renderRetailSlot({ model: 'Xiaomi 17', badgeColor: 'orange', typeBadge: 'LDU', deviceType: 'phone', color: 'black', specs: 'Xiaomi 17' })}
-            `)}
-            ${window.renderRetailTray('Bloque 2 · Watch S5 45mm + Band 10 Pro', `
                 ${window.renderRetailSlot({ model: 'Xiaomi Watch S5 45mm', badgeColor: 'orange', typeBadge: 'Wear', deviceType: 'watch', color: 'black', specs: 'Xiaomi Watch S5 45mm' })}
+            `)}
+            ${window.renderRetailTray('Bloque 2 · Xiaomi 17 + Band 10 Pro', `
+                ${window.renderRetailSlot({ model: 'Xiaomi 17', badgeColor: 'orange', typeBadge: 'LDU', deviceType: 'phone', color: 'black', specs: 'Xiaomi 17' })}
                 ${window.renderRetailSlot({ model: 'Xiaomi Band 10 Pro', badgeColor: 'orange', typeBadge: 'Wear', deviceType: 'watch', color: 'black', specs: 'Xiaomi Smart Band 10 Pro' })}
             `)}
             ${window.renderRetailTray('Bloque 3 · Xiaomi 17T Pro + Smart Band 11', `
                 ${window.renderRetailSlot({ model: 'Xiaomi 17T Pro', badgeColor: 'orange', typeBadge: 'LDU', deviceType: 'phone', color: 'purple', specs: 'Xiaomi 17T Pro Purple' })}
-                ${window.renderRetailSlot({ model: 'Xiaomi Smart Band 11', badgeColor: 'orange', typeBadge: 'Nuevo', deviceType: 'watch', color: 'black', specs: 'Xiaomi Smart Band 11 (Nuevo · Sustituye a Xiaomi Band 10 · Pendiente LDU)' })}
+                ${window.renderRetailSlot({ model: 'Xiaomi Smart Band 11', badgeColor: 'orange', typeBadge: 'Nuevo', deviceType: 'watch', color: 'black', specs: 'Xiaomi Smart Band 11 (Nuevo · Sustituye a Xiaomi Band 10)' })}
             `)}
             ${window.renderRetailTray('Bloque 4 · Xiaomi 17T + Band 11 Active', `
                 ${window.renderRetailSlot({ model: 'Xiaomi 17T', badgeColor: 'orange', typeBadge: 'LDU', deviceType: 'phone', color: 'blue', specs: 'Xiaomi 17T Blue' })}
@@ -15856,11 +15942,11 @@ window.renderVisualTableMockup = function(clusterId) {
                     </div>
                     <div style="background: #fff; border: 1px solid #fed7aa; border-radius: 10px; padding: 10px 14px; font-size: 11.5px; color: #7c2d12; line-height: 1.45;">
                         <strong style="color: var(--mi-orange); display: block; margin-bottom: 2px;"><i class="fas fa-info-circle"></i> Reglas Guía X18 (3 Mesas):</strong>
-                        • Mesa 1: <b>Xiaomi 18 Pro Max + Dummy</b> y <b>Xiaomi 18 Pro + Dummy</b> con Top Table Oficial 3D en el separador central (ON/OFF en barra superior) + Serie 17T<br>
+                        • Mesa 1: <b>Xiaomi 18 Pro Max + Dummy</b> y <b>Xiaomi 18 Pro + Dummy</b> con Top Table Oficial 3D en el separador central (ON/OFF en barra superior) + <b>Xiaomi Clip</b> (3ª pos.) + Serie 17T<br>
                         • <b>Top Table Doble Cara:</b> Frontal Xiaomi 18 Pro / Posterior Redmi Note 17 Series<br>
                         • Mesa 2: Familia Redmi Note 17 con Top Table Redmi Note 17 Series<br>
-                        • En Mesa 1 Posterior: se mantienen <b>Xiaomi 17 Ultra</b> y <b>Xiaomi 17</b> + <b>Smart Band 11</b><br>
-                        • En Mesa 3: 4 bloques individuales por cara (Variante A Sin Pad Pro / Variante B Con Pad 8 Pro)
+                        • En Mesa 1 Posterior: se mantienen <b>Xiaomi 17 Ultra</b> y <b>Xiaomi 17</b> (emparejados con Watch S5 45mm y Band 10 Pro) + <b>Smart Band 11</b><br>
+                        • En Mesa 3: 4 bloques individuales por cara (Variante A Sin Pad Pro / Variante B Con Pad 8 Pro). <span style="color:#dc2626; font-weight:700;">Devolución (pág. 34):</span> 17 Ultra, 17, Buds 6, Band 10, Band 10 Pro y Watch 5.
                     </div>
                 </div>
 
@@ -15918,13 +16004,13 @@ window.renderVisualTableMockup = function(clusterId) {
                     <div>
                         <span style="background: rgba(2,132,199,0.12); color: #0284c7; font-weight: 800; font-size: 11px; padding: 3px 10px; border-radius: 6px; text-transform: uppercase;">08. PLANOGRAMA WALL Y COLUMNA</span>
                         <h3 style="margin: 4px 0 0; font-size: 1.25rem; color: #0f172a; font-weight: 800;">Módulos Verticales Wall (5 Bloques) y Columna (2 Bloques) • Lightbox Xiaomi 18 Pro Series</h3>
-                        <span style="font-size: 12px; color: #64748b; font-weight: 600;">Conectado con el inventario de <b>51 tiendas con Wall</b> y <b>38 tiendas con Columna</b></span>
+                        <span style="font-size: 12px; color: #64748b; font-weight: 600;">Conectado con el inventario de <b>46 tiendas con Wall</b> y <b>49 tiendas con Columna</b></span>
                     </div>
                     <div style="background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px; padding: 10px 14px; font-size: 11.5px; color: #1e3a8a; line-height: 1.45;">
                         <strong style="color: #0284c7; display: block; margin-bottom: 2px;"><i class="fas fa-info-circle"></i> Directrices Oficiales Wall & Columna:</strong>
-                        • Bloque 4 Wall: <b>Xiaomi Band 11 Active + Xiaomi Smart Band 11 (Nuevo)</b><br>
+                        • Bloque 4 Wall: <b>Xiaomi Band 11 Active + Xiaomi Smart Band 11</b> (<i>Nuevo, sustituye a Xiaomi Band 9 Active</i>)<br>
                         • Bloque 5 Wall: <b>Xiaomi Band 11 Active + Xiaomi Band 10 Pro</b> (o <b>Band 10</b> en tiendas con 3 mesas)<br>
-                        • Cartelería superior: <b>Lightbox Xiaomi 18 Pro Series</b> (pendiente recibir LDUs wearables, de momento dejamos lo que hay)
+                        • Cartelería superior: <b>Lightbox Xiaomi 18 Pro Series</b> (pendiente recibir LDU <b>Xiaomi Watch S5 41 mm</b>)
                     </div>
                 </div>
 
@@ -15946,11 +16032,13 @@ window.renderVisualTableMockup = function(clusterId) {
                 ${window.renderRetailSlot({ model: 'Xiaomi 18 Pro', badgeColor: 'orange', typeBadge: 'Hero LDU', deviceType: 'phone', color: 'gold', specs: 'Xiaomi 18 Pro', isHero: true })}
                 ${window.renderRetailSlot({ model: 'Dummy Xiaomi 18 Pro', badgeColor: 'green', typeBadge: 'Dummy', deviceType: 'phone', color: 'gold', specs: 'Dummy Xiaomi 18 Pro', isHero: true })}
             `)}
-            ${window.renderRetailTray('Bloque 3 · Serie 17T + Watch S5 41mm + Clip', `
+            ${window.renderRetailTray('Clip · Sel.', `
+                ${window.renderRetailSlot({ model: 'Xiaomi Clip', badgeColor: 'orange', typeBadge: 'Nuevo', deviceType: 'buds', color: 'gold', specs: 'Xiaomi Clip' })}
+            `, 'retail-3d-tray-compact')}
+            ${window.renderRetailTray('Bloque 3 · Serie 17T + Watch S5 41mm', `
                 ${window.renderRetailSlot({ model: 'Xiaomi 17T Pro', badgeColor: 'orange', typeBadge: 'LDU', deviceType: 'phone', color: 'blue', specs: 'Xiaomi 17T Pro Blue' })}
                 ${window.renderRetailSlot({ model: 'Xiaomi 17T', badgeColor: 'orange', typeBadge: 'LDU', deviceType: 'phone', color: 'purple', specs: 'Xiaomi 17T Purple' })}
-                ${window.renderRetailSlot({ model: 'Xiaomi Watch S5 41mm', badgeColor: 'orange', typeBadge: 'Nuevo', deviceType: 'watch', color: 'gold', specs: 'Xiaomi Watch S5 41mm (Sustituye Band 10)' })}
-                ${window.renderRetailSlot({ model: 'Xiaomi Clip', badgeColor: 'orange', typeBadge: 'Nuevo', deviceType: 'buds', color: 'gold', specs: 'Xiaomi Clip' })}
+                ${window.renderRetailSlot({ model: 'Xiaomi Watch S5 41mm', badgeColor: 'orange', typeBadge: 'Nuevo', deviceType: 'watch', color: 'gold', specs: 'Xiaomi Watch S5 41mm (Nuevo · Pendiente LDU)' })}
             `)}
             ${window.renderRetailTray('Bloque 4 · Trío Redmi Note 17', `
                 ${window.renderRetailSlot({ model: 'RN 17 Pro Max 5G', badgeColor: 'orange', typeBadge: 'LDU', deviceType: 'phone', color: 'white-orange', specs: 'RN 17 Pro Max 5G' })}
@@ -15985,16 +16073,18 @@ window.renderVisualTableMockup = function(clusterId) {
                 ${window.renderRetailSlot({ model: 'Xiaomi 18 Pro', badgeColor: 'orange', typeBadge: 'Hero LDU', deviceType: 'phone', color: 'gold', specs: 'Xiaomi 18 Pro', isHero: true })}
                 ${window.renderRetailSlot({ model: 'Dummy Xiaomi 18 Pro', badgeColor: 'green', typeBadge: 'Dummy', deviceType: 'phone', color: 'gold', specs: 'Dummy Xiaomi 18 Pro', isHero: true })}
             `)}
-            ${window.renderRetailTray('Bloque 3 · 17T Pro + Watch S5 46/41mm + Clips', `
+            ${window.renderRetailTray('Clip · Sel.', `
+                ${window.renderRetailSlot({ model: 'Xiaomi Clip', badgeColor: 'orange', typeBadge: 'Nuevo', deviceType: 'buds', color: 'gold', specs: 'Xiaomi Clip (Nuevo · Tiendas seleccionadas)' })}
+            `, 'retail-3d-tray-compact')}
+            ${window.renderRetailTray('Bloque 3 · 17T Pro + Watch S5 46/41mm', `
                 ${window.renderRetailSlot({ model: 'Xiaomi 17T Pro', badgeColor: 'orange', typeBadge: 'LDU', deviceType: 'phone', color: 'blue', specs: 'Xiaomi 17T Pro Blue' })}
                 ${window.renderRetailSlot({ model: 'Xiaomi Watch S5 46mm', badgeColor: 'orange', typeBadge: 'Wear', deviceType: 'watch', color: 'black', specs: 'Xiaomi Watch S5 46mm' })}
                 ${window.renderRetailSlot({ model: 'Xiaomi Watch S5 41mm', badgeColor: 'orange', typeBadge: 'Nuevo', deviceType: 'watch', color: 'gold', specs: 'Xiaomi Watch S5 41mm (Nuevo · Ant. Band 10 Pro · Pendiente LDU)' })}
-                ${window.renderRetailSlot({ model: 'Xiaomi Clip', badgeColor: 'orange', typeBadge: 'Nuevo', deviceType: 'buds', color: 'gold', specs: 'Xiaomi Clip (Nuevo · Tiendas seleccionadas)' })}
             `)}
             ${window.renderRetailTray('Bloque 4 · Xiaomi 17 + Dummy 17T + Band 11', `
                 ${window.renderRetailSlot({ model: 'Xiaomi 17', badgeColor: 'orange', typeBadge: 'LDU', deviceType: 'phone', color: 'purple', specs: 'Xiaomi 17 Purple' })}
                 ${window.renderRetailSlot({ model: 'Xiaomi 17T', badgeColor: 'green', typeBadge: 'Dummy', deviceType: 'phone', color: 'blue', specs: 'Dummy Xiaomi 17T Blue' })}
-                ${window.renderRetailSlot({ model: 'Xiaomi Smart Band 11', badgeColor: 'orange', typeBadge: 'Nuevo', deviceType: 'watch', color: 'black', specs: 'Xiaomi Smart Band 11 (Nuevo · Ant. Smart Band 10 · Pendiente LDU)' })}
+                ${window.renderRetailSlot({ model: 'Xiaomi Smart Band 11', badgeColor: 'orange', typeBadge: 'Nuevo', deviceType: 'watch', color: 'black', specs: 'Xiaomi Smart Band 11 (Nuevo · Ant. Smart Band 10)' })}
             `)}
         `;
         const castM1Back = `
@@ -16049,7 +16139,7 @@ window.renderVisualTableMockup = function(clusterId) {
                 ${window.renderRetailSlot({ model: 'REDMI 17 5G', badgeColor: 'orange', typeBadge: 'LDU', deviceType: 'phone', color: 'orange', specs: 'REDMI 17 5G Orange' })}
             `)}
             ${window.renderRetailTray('Bloque 4 · RN 17 4G Green + Watch 6 Active & Lite', `
-                ${window.renderRetailSlot({ model: 'REDMI 17 4G', badgeColor: 'orange', typeBadge: 'LDU', deviceType: 'phone', color: 'green', specs: 'RN 17 4G Green' })}
+                ${window.renderRetailSlot({ model: 'RN 17 4G', badgeColor: 'orange', typeBadge: 'LDU', deviceType: 'phone', color: 'green', specs: 'RN 17 4G Green' })}
                 ${window.renderRetailSlot({ model: 'REDMI Watch 6 Active', badgeColor: 'orange', typeBadge: 'Wear', deviceType: 'watch', color: 'black', specs: 'REDMI Watch 6 Active' })}
                 ${window.renderRetailSlot({ model: 'REDMI Watch 6 Lite', badgeColor: 'orange', typeBadge: 'Wear', deviceType: 'watch', color: 'black', specs: 'REDMI Watch 6 Lite' })}
             `)}
@@ -16108,7 +16198,7 @@ window.renderVisualTableMockup = function(clusterId) {
             `)}
             ${window.renderRetailTray('Bloque 4 · Xiaomi 17 + Smart Band 11', `
                 ${window.renderRetailSlot({ model: 'Xiaomi 17', badgeColor: 'orange', typeBadge: 'LDU', deviceType: 'phone', color: 'purple', specs: 'Xiaomi 17 Purple' })}
-                ${window.renderRetailSlot({ model: 'Xiaomi Smart Band 11', badgeColor: 'orange', typeBadge: 'Nuevo', deviceType: 'watch', color: 'black', specs: 'Xiaomi Smart Band 11 (Nuevo · Ant. Smart Band 10 Pro · Pendiente LDU)' })}
+                ${window.renderRetailSlot({ model: 'Xiaomi Smart Band 11', badgeColor: 'orange', typeBadge: 'Nuevo', deviceType: 'watch', color: 'black', specs: 'Xiaomi Smart Band 11 (Nuevo · Ant. Smart Band 10 Pro)' })}
             `)}
         `;
         const ssrrM1Back = `
@@ -16222,7 +16312,7 @@ window.renderVisualTableMockup = function(clusterId) {
                 <div id="spec-block-adeje" style="display: ${(activeSpec === 'all' || activeSpec === 'adeje') ? 'block' : 'none'}; margin-bottom: 32px; padding-bottom: 24px; border-bottom: 2px dashed #e2e8f0;">
                     <div style="background: #fff7ed; border-left: 4px solid var(--mi-orange); padding: 10px 14px; border-radius: 8px; margin-bottom: 14px;">
                         <strong style="font-size: 14px; color: #9a3412;">1. MediaMarkt Adeje 4.0 (1 Mesa Especial)</strong>
-                        <div style="font-size: 12px; color: #7c2d12;">Sustituye Band 10 por Xiaomi Watch S5 41mm + Xiaomi Clip en frontal y 3 tablets individuales en posterior.</div>
+                        <div style="font-size: 12px; color: #7c2d12;">Incorpora Xiaomi 18 Pro Series + Xiaomi Clip (3ª pos. frontal) + Xiaomi Watch S5 41mm en Bloque 3 y 3 tablets individuales en posterior.</div>
                     </div>
                     ${window.wrapRetailShowroom360('spec-adeje-m1', 'MM Adeje 4.0 · Mesa 1 Especial', adejeFront, adejeBack)}
                 </div>
@@ -16284,7 +16374,7 @@ window.renderVisualTableMockup = function(clusterId) {
 
                 <div style="background: #fffbeb; border: 1px solid #fcd34d; border-radius: 10px; padding: 10px 14px; margin-bottom: 1.25rem; font-size: 12px; color: #92400e; display: flex; align-items: center; gap: 8px;">
                     <i class="fas fa-exclamation-triangle" style="color: #d97706;"></i>
-                    <span><b>Nota Guía Oficial X18:</b> Pendiente recibir LDUs de wearables (<i>Xiaomi Watch S5 41mm</i> y <i>Xiaomi Smart Band 11</i>): de momento dejamos lo que hay expuesto en tienda.</span>
+                    <span><b>Nota Guía Oficial X18:</b> Pendiente recibir LDUs: <i>Xiaomi Watch S5 41 mm</i> (de momento dejamos el LDU previo donde falte stock).</span>
                 </div>
 
                 ${window.wrapRetailWearableLineal3D('wear-mm9', 'MediaMarkt · Lineal Wearables 9 Posiciones (5 Sup. + 4 Inf.)', 'Doble altura con gama completa Xiaomi Watch & Smart Band', 'MEDIAMARKT · 9 POSICIONES',
@@ -16296,7 +16386,7 @@ window.renderVisualTableMockup = function(clusterId) {
                         { m: 'Xiaomi Smart Band 11', t: 'Sup 5 · Nuevo', s: 'Xiaomi Smart Band 11 (Nuevo · Antes Band 9 Active)' }
                     ],
                     [
-                        { m: 'Xiaomi Watch S4 Black', t: 'Inf 1' },
+                        { m: 'Xiaomi Watch 5', t: 'Inf 1 · Nuevo', s: 'Xiaomi Watch 5 (Nuevo · Sustituye a Xiaomi Watch S4)' },
                         { m: 'REDMI Watch 6 Black', t: 'Inf 2' },
                         { m: 'Xiaomi Smart Band 11 Active Black', t: 'Inf 3' },
                         { m: 'REDMI Watch 6 Active Midnight', t: 'Inf 4' }
@@ -16312,7 +16402,7 @@ window.renderVisualTableMockup = function(clusterId) {
                     ],
                     [
                         { m: 'Xiaomi Watch S5 46mm', t: 'Inf 1' },
-                        { m: 'Xiaomi Smart Band 10', t: 'Inf 2' },
+                        { m: 'Xiaomi Watch 5', t: 'Inf 2 · Nuevo', s: 'Xiaomi Watch 5 (Nuevo · Sustituye a Xiaomi Smart Band 10)' },
                         { m: 'Xiaomi Smart Band 11 Active Black', t: 'Inf 3' },
                         { m: 'Xiaomi Smart Band 11', t: 'Inf 4 · Nuevo', s: 'Xiaomi Smart Band 11 (Nuevo · Antes Band 9 Active)' }
                     ]
@@ -16326,7 +16416,7 @@ window.renderVisualTableMockup = function(clusterId) {
                         { m: 'Xiaomi Smart Band 11', t: 'Sup 4 · Nuevo', s: 'Xiaomi Smart Band 11 (Nuevo · Antes Band 9 Active)' }
                     ],
                     [
-                        { m: 'Xiaomi Watch S4', t: 'Inf 1' },
+                        { m: 'Xiaomi Watch 5', t: 'Inf 1 · Nuevo', s: 'Xiaomi Watch 5 (Nuevo · Sustituye a Xiaomi Watch S4 47 mm)' },
                         { m: 'REDMI Watch 6 Lite Black', t: 'Inf 2' },
                         { m: 'REDMI Watch 6 Active Midnight', t: 'Inf 3' }
                     ]
@@ -16334,7 +16424,7 @@ window.renderVisualTableMockup = function(clusterId) {
 
                 ${window.wrapRetailWearableLineal3D('wear-mm6', 'MediaMarkt · Lineal Wearables 6 Posiciones (3 Sup. + 3 Inf.)', 'Doble altura compacta 3 + 3', 'MEDIAMARKT · 6 POSICIONES',
                     [
-                        { m: 'REDMI Watch 5 Black', t: 'Sup 1' },
+                        { m: 'Xiaomi Watch 5 Black', t: 'Sup 1' },
                         { m: 'Xiaomi Watch S5 41mm Black', t: 'Sup 2 · Nuevo', s: 'Xiaomi Watch S5 41mm Black (Nuevo · Antes Watch S4 41mm)' },
                         { m: 'Xiaomi Smart Band 11', t: 'Sup 3 · Nuevo', s: 'Xiaomi Smart Band 11 (Nuevo · Antes Band 10)' }
                     ],
@@ -16411,10 +16501,11 @@ window.renderVisualTableMockup = function(clusterId) {
                             </div>
                         </div>
                         <ul style="margin: 0; padding-left: 18px; font-size: 12.5px; color: #334155; line-height: 1.65;">
+                            <li><b>D-Day y Entregas (pág. 4):</b> Implantación <b>17 Nov desde las 16h</b> tras embargo. Materiales: 16 Nov Madrid/BCN, 17 Nov (&lt;14h) resto; Canarias LDU/POSM en avión el 17 Nov y cestas MM por barco el 25 Nov.</li>
                             <li><b>Nuevos Dispositivos:</b> <code>Xiaomi 18 Pro Max</code>, <code>Xiaomi 18 Pro</code>, <code>Xiaomi Watch S5 41mm</code>, <code>Xiaomi Smart Band 11</code> y <code>Xiaomi Clip</code> (57 tiendas ECI + 51 tiendas MM seleccionadas, display 4.5 KSP).</li>
-                            <li><b>Displays Xiaomi 18 Pro Series:</b> LDU+LDU en MM XL&amp;L / ECI 4&amp;3; LDU+DUMMY en MM M&amp;S / ECI 2; DUMMY+DUMMY en MM XS / ECI 1 (solo precio, KSPs en MiShow).</li>
+                            <li><b>Displays Xiaomi 18 Pro Series:</b> <code>LDU+LDU</code> (MM XL&amp;L / ECI 4&amp;3); <code>LDU+DUMMY</code> (MM M&amp;S / ECI 2); <code>DUMMY+DUMMY</code> doble display (MM XS / ECI 1); y <code>DUMMY+DUMMY</code> en 1 display único (MM XS / ECI 1 <i>sin promotor</i>). Solo precio visible; KSPs en MiShow.</li>
                             <li><b>POSM &amp; Cartelería:</b> <b>Luminoso 18 Pro</b> (sustituye luminoso Xiaomi 17T Series), <b>Cubrecestas MM</b> (61 tiendas, 2ª posición) y actualización de <b>Lightbox Wall / Column</b> y <b>Top Table</b>.</li>
-                            <li><b>Nota Wearables:</b> <i>Pendiente recibir LDUs wearables (Watch S5 41mm / Smart Band 11), de momento dejamos lo que hay.</i></li>
+                            <li><b>Nota Wearables:</b> <i>Pendiente recibir LDUs: Xiaomi Watch S5 41 mm.</i></li>
                         </ul>
                     </div>
 
@@ -16427,12 +16518,15 @@ window.renderVisualTableMockup = function(clusterId) {
                                 <span style="font-size: 11px; color: #64748b;">Retirada obligatoria según guía oficial (pág. 34)</span>
                             </div>
                         </div>
-                        <ul style="margin: 0; padding-left: 18px; font-size: 12.5px; color: #334155; line-height: 1.65;">
-                            <li><b>Xiaomi 17 Ultra</b> y <b>Xiaomi 17</b>: Retirada a central (se mantienen solo donde aplique en 3 Mesas / casos especiales).</li>
-                            <li><b>Xiaomi Band 10</b>: Retirada a central.</li>
-                            <li><b>Xiaomi Watch 5</b>: Retirada en <b>tiendas con 2 y 3 mesas</b>.</li>
-                            <li><b>Xiaomi Buds 6</b>: Retirada a central.</li>
-                            <li><b>REDMI Watch 6 Active</b>: Retirada en <b>tiendas con 2 mesas</b>.</li>
+                        <ul style="margin: 0; padding-left: 18px; font-size: 12px; color: #334155; line-height: 1.55;">
+                            <li><b>SM:</b> <code>Xiaomi 17 Ultra</code> (todas) · <code>Xiaomi 17</code> (todas las tiendas).</li>
+                            <li><b>Buds:</b> <code>Xiaomi Buds 6</code> (todas las tiendas).</li>
+                            <li><b>Xiaomi Smart Band 10:</b> tiendas con <b>2 y 3 mesas</b>.</li>
+                            <li><b>Xiaomi Smart Band 10 Pro:</b> tiendas con <b>1 y 3 mesas</b>.</li>
+                            <li><b>Xiaomi Smart Band 9 Pro:</b> lineales de <b>ECI</b>.</li>
+                            <li><b>Xiaomi Smart Band 9 Active:</b> lineales de <b>MediaMarkt y Wall</b>.</li>
+                            <li><b>Xiaomi Watch S4:</b> tiendas con <b>2 mesas</b> · <b>Watch S4 47 mm:</b> lineales <b>MediaMarkt</b>.</li>
+                            <li><b>Xiaomi Watch 5:</b> tiendas con <b>2 y 3 mesas</b>.</li>
                         </ul>
                     </div>
                 </div>

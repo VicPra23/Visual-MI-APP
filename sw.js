@@ -1,15 +1,16 @@
-const CACHE_NAME = 'xiaomi-visual-app-v255';
+const CACHE_NAME = 'xiaomi-visual-app-v257';
 const urlsToCache = [
     './img/posm/toptable_alcampo_crf_note15.png',
     './img/posm/lightbox_alcampo_crf_note15.png',
     './img/posm/cabecera_crf_premium_note15.png',
   './index.html',
-  './main_v130.js?v=255',
-  './style_v128.css?v=255',
+  './main_v130.js?v=257',
+  './style_v128.css?v=257',
   './devices.json',
   './manifest.json',
+  './logo.png?v=257',
   './logo.png',
-  './favicon.ico',
+  './favicon.ico?v=257',
   './img/posm/destacador_x18_pro_series.jpg',
   './img/posm/toptable_xiaomi_18_pro.png',
   './img/posm/toptable_redmi_note_17.png',
@@ -91,6 +92,14 @@ self.addEventListener('install', event => {
   );
 });
 
+function offlineResponse(msg, contentType) {
+  return new Response(msg || 'Offline', {
+    status: 503,
+    statusText: 'Service Unavailable',
+    headers: { 'Content-Type': contentType || 'text/plain; charset=utf-8' }
+  });
+}
+
 self.addEventListener('fetch', event => {
   // En localhost o 127.0.0.1, ir siempre directamente a la red sin usar caché para no bloquear el desarrollo local
   const isLocal = self.location.hostname === 'localhost' || self.location.hostname === '127.0.0.1';
@@ -121,11 +130,11 @@ self.addEventListener('fetch', event => {
         .then(response => {
           if (response && response.status === 200 && response.type === 'basic') {
             const clone = response.clone();
-            caches.open(CACHE_NAME).then(cache => cache.put(event.request, clone));
+            caches.open(CACHE_NAME).then(cache => cache.put(event.request, clone)).catch(() => {});
           }
           return response;
         })
-        .catch(() => caches.match('./index.html'))
+        .catch(() => caches.match('./index.html').then(cached => cached || offlineResponse('Sin conexión', 'text/html; charset=utf-8')))
     );
     return;
   }
@@ -137,11 +146,11 @@ self.addEventListener('fetch', event => {
         .then(response => {
           if (response && response.status === 200 && response.type === 'basic') {
             const clone = response.clone();
-            caches.open(CACHE_NAME).then(cache => cache.put(event.request, clone));
+            caches.open(CACHE_NAME).then(cache => cache.put(event.request, clone)).catch(() => {});
           }
           return response;
         })
-        .catch(() => caches.match(event.request, { ignoreSearch: false }))
+        .catch(() => caches.match(event.request, { ignoreSearch: false }).then(cached => cached || offlineResponse('Offline')))
     );
     return;
   }
@@ -157,11 +166,15 @@ self.addEventListener('fetch', event => {
           .then(netRes => {
             if (netRes && netRes.status === 200 && netRes.type === 'basic') {
               const clone = netRes.clone();
-              caches.open(CACHE_NAME).then(cache => cache.put(event.request, clone));
+              caches.open(CACHE_NAME).then(cache => cache.put(event.request, clone)).catch(() => {});
             }
             return netRes;
           })
-          .catch(() => caches.match(event.request) || new Response('Offline', { status: 503, statusText: 'Service Unavailable' }));
+          .catch(() =>
+            caches.match(event.request, { ignoreSearch: false })
+              .then(cached => cached || caches.match(event.request, { ignoreSearch: true }))
+              .then(cachedAny => cachedAny || offlineResponse('Offline'))
+          );
       })
   );
 });
