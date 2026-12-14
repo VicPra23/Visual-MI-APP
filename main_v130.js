@@ -68,7 +68,7 @@ window.ensureStoresImeiDataLoaded = function() {
             return;
         }
         const script = document.createElement('script');
-        script.src = 'stores_imei_real.js?v=250';
+        script.src = 'stores_imei_real.js?v=251';
         script.async = true;
         script.onload = () => resolve(window.REAL_STORES_DATA || null);
         script.onerror = (err) => {
@@ -8813,6 +8813,9 @@ function initLocalImeiDatabase() {
                     if (d.modeloAnterior) d.modeloAnterior = window.normalizeDeviceModelName(d.modeloAnterior);
                 });
                 normalizeMesa1Watch17Swap(devices);
+                if (typeof window.normalizeUnifiedFurniturePositions === 'function') {
+                    window.normalizeUnifiedFurniturePositions(devices);
+                }
             }
         });
 
@@ -9407,6 +9410,70 @@ window.selectPendingStoreAndNavigate = function(storeName) {
     window.openStoreImeis(storeName);
 };
 
+window.getFurnitureGroupInfo = function(rawMesa) {
+    const clean = String(rawMesa || 'Mesa 1').trim();
+    const lower = clean.toLowerCase();
+    const mMatch = clean.match(/^mesa\s*(\d+)/i);
+    if (mMatch) {
+        const n = parseInt(mMatch[1], 10) || 0;
+        return { groupKey: `Mesa ${n}`, unitKey: `mesa:${n}`, kind: 'mesa', sortKey: [0, n] };
+    }
+    if (lower.startsWith('columna')) {
+        return { groupKey: 'Columnas', unitKey: 'columna', kind: 'columna', sortKey: [1, 0] };
+    }
+    if (lower.startsWith('wall')) {
+        return { groupKey: 'Wall', unitKey: 'wall', kind: 'wall', sortKey: [2, 0] };
+    }
+    return { groupKey: clean, unitKey: `other:${lower}`, kind: 'other', sortKey: [3, 0] };
+};
+
+window.getFurnitureItemSortKey = function(dev) {
+    const clean = String((dev && dev.mesa) || '').trim();
+    const lower = clean.toLowerCase();
+    const excelRow = Number(dev && dev.excelRow) || 999999;
+    const origPos = Number(dev && (dev.excelPosicion !== undefined ? dev.excelPosicion : dev.posicion)) || 0;
+
+    if (lower.startsWith('columna')) {
+        const colMatch = clean.match(/columna\s*(\d+)/i);
+        const blkMatch = clean.match(/bloque\s*(\d+)/i);
+        const cNum = colMatch ? parseInt(colMatch[1], 10) : 99;
+        const bNum = blkMatch ? parseInt(blkMatch[1], 10) : 99;
+        return [cNum, 0, bNum, excelRow, origPos];
+    }
+    if (lower.startsWith('wall')) {
+        const isEspecial = /^wall\s+especial\b/i.test(clean);
+        const wMatch = clean.match(/wall\s*(\d+)/i);
+        const wNum = isEspecial ? 50 : (wMatch ? parseInt(wMatch[1], 10) : 99);
+        const subOrder = lower.includes('conectividad') ? 1 : (lower.includes('lifestyle') ? 2 : 0);
+        const blkMatch = clean.match(/bloque\s*(\d+)/i);
+        const posMatch = clean.match(/posici[oó]n\s*(\d+)/i);
+        const bNum = posMatch ? parseInt(posMatch[1], 10) : (blkMatch ? parseInt(blkMatch[1], 10) : 99);
+        return [wNum, subOrder, bNum, excelRow, origPos];
+    }
+    return [0, 0, origPos, excelRow, 0];
+};
+
+window.normalizeUnifiedFurniturePositions = function(devicesList) {
+    if (!Array.isArray(devicesList) || devicesList.length === 0) return devicesList;
+    const cmpKeys = (a, b) => {
+        for (let i = 0; i < Math.max(a.length, b.length); i++) {
+            const va = a[i] || 0;
+            const vb = b[i] || 0;
+            if (va !== vb) return va - vb;
+        }
+        return 0;
+    };
+    ['columna', 'wall'].forEach(targetKind => {
+        const items = devicesList.filter(d => d && window.getFurnitureGroupInfo(d.mesa).kind === targetKind);
+        items.sort((a, b) => cmpKeys(window.getFurnitureItemSortKey(a), window.getFurnitureItemSortKey(b)));
+        items.forEach((d, idx) => {
+            if (d.excelPosicion === undefined) d.excelPosicion = d.posicion;
+            d.posicion = idx + 1;
+        });
+    });
+    return devicesList;
+};
+
 window.renderStoreImeis = function() {
     const container = document.getElementById('imei-tables-container');
     const metricsBar = document.getElementById('imei-store-metrics-bar');
@@ -9452,6 +9519,9 @@ window.renderStoreImeis = function() {
 
     // Obtener los dispositivos de la tienda (sin inventar productos si no existen filas reales para esta tienda)
     const storeDevices = getStoreImeiDevices(storeName) || [];
+    if (storeDevices.length > 0 && typeof window.normalizeUnifiedFurniturePositions === 'function') {
+        window.normalizeUnifiedFurniturePositions(storeDevices);
+    }
     if (storeDevices.length === 0) {
         if (metricsBar) {
             metricsBar.style.display = 'grid';
@@ -9472,43 +9542,8 @@ window.renderStoreImeis = function() {
         return;
     }
 
-    // Clasificador de muebles/bloques para ordenar Mesas -> Columnas -> Walls sin mutar dev.mesa
-    const getFurnitureGroupInfo = (rawMesa) => {
-        const clean = String(rawMesa || 'Mesa 1').trim();
-        const lower = clean.toLowerCase();
-        if (/^wall\s+especial\b/i.test(clean)) {
-            return {
-                groupKey: 'Wall especial',
-                unitKey: 'wall:especial',
-                kind: 'wall',
-                sortKey: [2, 99, 0]
-            };
-        }
-        const mMatch = clean.match(/^mesa\s*(\d+)/i);
-        if (mMatch) {
-            const n = parseInt(mMatch[1], 10) || 0;
-            return { groupKey: clean, unitKey: `mesa:${n}`, kind: 'mesa', sortKey: [0, n, 0] };
-        }
-        if (lower.startsWith('columna')) {
-            const colMatch = clean.match(/columna\s*(\d+)/i);
-            const blkMatch = clean.match(/bloque\s*(\d+)/i);
-            const cNum = colMatch ? (parseInt(colMatch[1], 10) || 0) : 0;
-            const bNum = blkMatch ? (parseInt(blkMatch[1], 10) || 0) : 0;
-            return { groupKey: clean, unitKey: `col:${cNum || 1}`, kind: 'columna', sortKey: [1, cNum, bNum] };
-        }
-        if (lower.startsWith('wall')) {
-            const wMatch = clean.match(/wall\s*(\d+)/i);
-            const blkMatch = clean.match(/bloque\s*(\d+)/i);
-            const wNum = wMatch ? (parseInt(wMatch[1], 10) || 0) : 90;
-            const bNum = blkMatch ? (parseInt(blkMatch[1], 10) || 0) : 0;
-            const subOrder = lower.includes('lifestyle') ? 20 + bNum : (lower.includes('conectividad') ? 10 + bNum : bNum);
-            return { groupKey: clean, unitKey: `wall:${wMatch ? wNum : clean}`, kind: 'wall', sortKey: [2, wNum, subOrder] };
-        }
-        return { groupKey: clean, unitKey: `other:${lower}`, kind: 'other', sortKey: [3, 0, 0] };
-    };
-
     // Calcular Métricas Globales de la tienda seleccionada
-    const uniqueUnitKeys = [...new Set(storeDevices.map(d => getFurnitureGroupInfo(d.mesa).unitKey))];
+    const uniqueUnitKeys = [...new Set(storeDevices.map(d => window.getFurnitureGroupInfo(d.mesa).unitKey))];
     const totalMesas = uniqueUnitKeys.length;
     const totalLdus = storeDevices.filter(d => !d.isDummy).length;
     const okLdus = storeDevices.filter(d => !d.isDummy && d.imei && String(d.imei).trim() !== '').length;
@@ -9536,7 +9571,8 @@ window.renderStoreImeis = function() {
             const cText = String(d.codigo || '').toLowerCase();
             const iText = String(d.imei || '').toLowerCase();
             const mesaText = String(d.mesa || '').toLowerCase();
-            if (!mText.includes(filterSearch) && !cText.includes(filterSearch) && !iText.includes(filterSearch) && !mesaText.includes(filterSearch)) {
+            const groupText = window.getFurnitureGroupInfo(d.mesa).groupKey.toLowerCase();
+            if (!mText.includes(filterSearch) && !cText.includes(filterSearch) && !iText.includes(filterSearch) && !mesaText.includes(filterSearch) && !groupText.includes(filterSearch)) {
                 return false;
             }
         }
@@ -9554,11 +9590,11 @@ window.renderStoreImeis = function() {
         return;
     }
 
-    // Agrupar por Mesa / Columna / Wall
+    // Agrupar por Mesa / Columnas / Wall
     const mesasGrouped = {};
     const groupMetaMap = {};
     filteredDevices.forEach(d => {
-        const info = getFurnitureGroupInfo(d.mesa);
+        const info = window.getFurnitureGroupInfo(d.mesa);
         const mesaKey = info.groupKey;
         if (!mesasGrouped[mesaKey]) {
             mesasGrouped[mesaKey] = [];
@@ -9567,13 +9603,12 @@ window.renderStoreImeis = function() {
         mesasGrouped[mesaKey].push(d);
     });
 
-    // Ordenar: Mesas -> Columnas -> Walls -> Otros
+    // Ordenar: Mesas -> Columnas -> Wall -> Otros
     const sortedMesaKeys = Object.keys(mesasGrouped).sort((a, b) => {
         const ka = groupMetaMap[a].sortKey;
         const kb = groupMetaMap[b].sortKey;
         if (ka[0] !== kb[0]) return ka[0] - kb[0];
         if (ka[1] !== kb[1]) return ka[1] - kb[1];
-        if (ka[2] !== kb[2]) return ka[2] - kb[2];
         return a.localeCompare(b, 'es');
     });
 
@@ -9597,12 +9632,16 @@ window.renderStoreImeis = function() {
 
         const headerAccentColor = groupKind === 'columna' ? '#0369a1' : (groupKind === 'wall' ? '#6d28d9' : '');
 
+        const headerSubtitle = (groupKind === 'columna' || groupKind === 'wall')
+            ? `(${devicesInMesa.length} terminales · izq. a der.)`
+            : `(${devicesInMesa.length} terminales)`;
+
         let mesaHeaderHtml = `
             <div class="imei-table-header">
                 <h3${headerAccentColor ? ` style="color: ${headerAccentColor};"` : ''}>
                     ${headerIconHtml}
                     ${escapeHtml(mesaKey)}
-                    <span style="font-size: 11px; font-weight: normal; color: #888;">(${devicesInMesa.length} terminales)</span>
+                    <span style="font-size: 11px; font-weight: normal; color: #888;">${headerSubtitle}</span>
                 </h3>
                 <div style="display: flex; gap: 8px; font-size: 11px;">
                     <span style="background: #e6f7ff; color: #1890ff; padding: 2px 8px; border-radius: 4px; font-weight: 600;">${mesaLdus} LDUs</span>
@@ -10087,7 +10126,8 @@ window.openImeiActionModalDirect = function(defaultAction = 'cambio') {
         devices.forEach(d => {
             const opt = document.createElement('option');
             opt.value = d.id;
-            opt.textContent = `${d.mesa} · Pos. ${d.posicion}: ${d.modelo} ${d.imei ? '· IMEI: ' + d.imei : '(Sin IMEI)'}`;
+            const grpLabel = window.getFurnitureGroupInfo ? window.getFurnitureGroupInfo(d.mesa).groupKey : d.mesa;
+            opt.textContent = `${grpLabel} · Pos. ${d.posicion}: ${d.modelo} ${d.imei ? '· IMEI: ' + d.imei : '(Sin IMEI)'}`;
             pickerSelect.appendChild(opt);
         });
     }
@@ -10107,8 +10147,9 @@ window.onActionDevicePickerChanged = function(devId) {
     window.currentActionDeviceContext.device = dev;
     window.currentActionDeviceContext.devId = devId;
 
+    const grpLabel = window.getFurnitureGroupInfo ? window.getFurnitureGroupInfo(dev.mesa).groupKey : dev.mesa;
     document.getElementById('modal-action-device-id').value = devId;
-    document.getElementById('modal-action-location').textContent = `${storeName} · ${dev.mesa} · Posición ${dev.posicion}`;
+    document.getElementById('modal-action-location').textContent = `${storeName} · ${grpLabel} · Posición ${dev.posicion}`;
     document.getElementById('modal-action-current-model').textContent = dev.modelo;
     document.getElementById('modal-action-current-code').textContent = dev.codigo ? `(${dev.codigo})` : '';
 
@@ -10149,9 +10190,10 @@ window.openImeiActionModal = function(storeName, devId, defaultAction = 'cambio'
         if (pickerSelect && fromDirect) pickerSelect.value = devId;
     }
 
+    const grpLabel = window.getFurnitureGroupInfo ? window.getFurnitureGroupInfo(dev.mesa).groupKey : dev.mesa;
     document.getElementById('modal-action-store-name').value = storeName;
     document.getElementById('modal-action-device-id').value = devId;
-    document.getElementById('modal-action-location').textContent = `${storeName} · ${dev.mesa} · Posición ${dev.posicion}`;
+    document.getElementById('modal-action-location').textContent = `${storeName} · ${grpLabel} · Posición ${dev.posicion}`;
     document.getElementById('modal-action-current-model').textContent = dev.modelo;
     document.getElementById('modal-action-current-code').textContent = dev.codigo ? `(${dev.codigo})` : '';
     
@@ -16829,6 +16871,7 @@ window.rebuildImeiDbFromSheetRecords = function(records, storeMesas) {
             usuario: resolvedUser,
             mesa: mesaLabel,
             posicion: pos,
+            excelPosicion: pos,
             tipologia: isDummy ? 'Dummy' : 'LDU',
             isDummy: isDummy,
             modelo: cleanModelo,
@@ -16881,6 +16924,9 @@ window.rebuildImeiDbFromSheetRecords = function(records, storeMesas) {
     const removedCount = allPrevItems.filter(x => !x.matched).length;
     if (typeof window.normalizeMesa1Watch17Swap === 'function') {
         Object.values(rebuiltDb).forEach(list => window.normalizeMesa1Watch17Swap(list));
+    }
+    if (typeof window.normalizeUnifiedFurniturePositions === 'function') {
+        Object.values(rebuiltDb).forEach(list => window.normalizeUnifiedFurniturePositions(list));
     }
     const totalStores = Object.keys(rebuiltDb).length;
 
