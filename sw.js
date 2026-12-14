@@ -1,11 +1,11 @@
-const CACHE_NAME = 'xiaomi-visual-app-v253';
+const CACHE_NAME = 'xiaomi-visual-app-v255';
 const urlsToCache = [
     './img/posm/toptable_alcampo_crf_note15.png',
     './img/posm/lightbox_alcampo_crf_note15.png',
     './img/posm/cabecera_crf_premium_note15.png',
   './index.html',
-  './main_v130.js?v=253',
-  './style_v128.css?v=253',
+  './main_v130.js?v=255',
+  './style_v128.css?v=255',
   './devices.json',
   './manifest.json',
   './logo.png',

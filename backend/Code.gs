@@ -2258,9 +2258,18 @@ function formatFechaCheck(d) {
   return dd + '/' + mm + '/' + yyyy;
 }
 
+function _getFurnitureKind(mesa) {
+  const s = normalizeAuthStr(mesa || 'mesa 1');
+  if (s.indexOf('columna') === 0) return 'columna';
+  if (s.indexOf('wall') === 0) return 'wall';
+  if (s.indexOf('mesa') === 0 || /^\d+$/.test(s)) return 'mesa';
+  return 'other';
+}
+
 function _findVerifiedStockRow(fastValues, expectedRow, targetStore, targetMesa, targetMod, targetImei, altMod) {
   const sTarget = normalizeAuthStr(targetStore);
   const mTarget = normalizeAuthStr(targetMesa);
+  const targetKind = mTarget ? _getFurnitureKind(mTarget) : '';
   const modTarget = normalizeAuthStr(targetMod);
   const altModTarget = normalizeAuthStr(altMod);
   const imeiTarget = normalizePlainImei(targetImei).toLowerCase();
@@ -2274,10 +2283,11 @@ function _findVerifiedStockRow(fastValues, expectedRow, targetStore, targetMesa,
     const rImei = normalizePlainImei(r[6]).toLowerCase();
 
     const storeOk = !sTarget || rRms === sTarget || rTienda === sTarget;
+    const kindOk = !targetKind || _getFurnitureKind(r[4]) === targetKind;
     const mesaOk = !checkMesa || !mTarget || rMesa === mTarget;
     const modMatches = Boolean(modTarget && rMod === modTarget) || Boolean(allowAltMod && altModTarget && rMod === altModTarget);
     const modOrImeiOk = modMatches || (imeiTarget && rImei === imeiTarget) || (!modTarget && !altModTarget && !imeiTarget);
-    return storeOk && mesaOk && modOrImeiOk;
+    return storeOk && kindOk && mesaOk && modOrImeiOk;
   };
 
   if (expectedRow >= 2 && expectedRow <= fastValues.length) {
@@ -2627,12 +2637,59 @@ function handleAddLdusStockDevice(ss, data, session) {
     const tipoAccion = String(data.tipoAccion || 'Alta nueva implantación').trim();
     const actor = (session && session.email) || data.usuario || '';
 
-    const newRow = getLastRealStockRow(fastValues) + 1;
+    const resolvedName = meta.nombre || tienda;
+    const normTienda = normalizeAuthStr(tienda);
+    const normResolved = normalizeAuthStr(resolvedName);
+    const normRms = normalizeAuthStr(storeCode);
+    const normMesa = normalizeAuthStr(mesa);
+    const targetKind = _getFurnitureKind(mesa);
+
+    const storeRows = [];
+    const kindRows = [];
+    const exactMesaRows = [];
+    for (let i = 1; i < fastValues.length; i++) {
+      const r = fastValues[i];
+      if (!r) continue;
+      const rRms = normalizeAuthStr(r[1]);
+      const rTienda = normalizeAuthStr(r[2]);
+      const matchesStore = (normRms && rRms === normRms) || (normTienda && rTienda === normTienda) || (normResolved && rTienda === normResolved);
+      if (!matchesStore) continue;
+      const rowNum = i + 1;
+      storeRows.push(rowNum);
+      if (_getFurnitureKind(r[4]) === targetKind) {
+        kindRows.push(rowNum);
+        if (normalizeAuthStr(r[4]) === normMesa) {
+          exactMesaRows.push(rowNum);
+        }
+      }
+    }
+
+    let newRow = 0;
+    let insertedInPlace = false;
+    const targetList = exactMesaRows.length > 0 ? exactMesaRows : kindRows;
+    const requestedPos = Number(data.posicion || 0);
+    if (targetList.length > 0) {
+      let insertAfterRow = targetList[targetList.length - 1];
+      if (requestedPos >= 1 && requestedPos <= targetList.length) {
+        insertAfterRow = targetList[requestedPos - 1] - 1;
+      }
+      sheet.insertRowAfter(insertAfterRow);
+      newRow = insertAfterRow + 1;
+      insertedInPlace = true;
+    } else if (storeRows.length > 0) {
+      const insertAfterRow = storeRows[storeRows.length - 1];
+      sheet.insertRowAfter(insertAfterRow);
+      newRow = insertAfterRow + 1;
+      insertedInPlace = true;
+    } else {
+      newRow = getLastRealStockRow(fastValues) + 1;
+    }
+
     sheet.getRange(newRow, 7).setNumberFormat('@');
     sheet.getRange(newRow, 1, 1, 13).setValues([[
       retailer,
       storeCode,
-      meta.nombre || tienda,
+      resolvedName,
       numMesas,
       mesa,
       modelo,
@@ -2649,7 +2706,7 @@ function handleAddLdusStockDevice(ss, data, session) {
       data.timestamp || new Date().toISOString(),
       retailer,
       storeCode,
-      meta.nombre || tienda,
+      resolvedName,
       mesa,
       data.posicion || '',
       modelo,
@@ -2668,6 +2725,7 @@ function handleAddLdusStockDevice(ss, data, session) {
     return {
       success: true,
       inserted: true,
+      insertedInPlace: insertedInPlace,
       row: newRow,
       message: `Terminal '${modelo}' añadido a LDUS DUMMY STOCK (Fila ${newRow}).`
     };

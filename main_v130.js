@@ -3,7 +3,7 @@
  */
 
 const APP_CONFIG = {
-    scriptUrl: 'https://script.google.com/macros/s/AKfycbyQ3nEm6k4nxxPeS4HT6bPGxscZvjH2Ab2kxIXbbWF75pYy_Hzk0bzo3TEji341rAMFkQ/exec',
+    scriptUrl: 'https://script.google.com/macros/s/AKfycbxchRBWBRx_MgZnMhLCqS-MXb0M_CgCyOCko4jyV7l1ID1Cz9Dp343_FieRedC78PD1/exec',
     currentUser: null,
     currentReport: {
         category: '',
@@ -68,7 +68,7 @@ window.ensureStoresImeiDataLoaded = function() {
             return;
         }
         const script = document.createElement('script');
-        script.src = 'stores_imei_real.js?v=253';
+        script.src = 'stores_imei_real.js?v=255';
         script.async = true;
         script.onload = () => resolve(window.REAL_STORES_DATA || null);
         script.onerror = (err) => {
@@ -845,6 +845,11 @@ window.renderTiendasView = function() {
 
     if (typeof window.refreshLiveTiendasInBackground === 'function') {
         window.refreshLiveTiendasInBackground(false);
+    }
+    const nowPullTs = Date.now();
+    if (typeof window.syncWithFeishuLive === 'function' && (!window._lastLiveImeiPullAt || (nowPullTs - window._lastLiveImeiPullAt) >= 15000)) {
+        window._lastLiveImeiPullAt = nowPullTs;
+        window.syncWithFeishuLive(true);
     }
 
     renderTiendasGrid();
@@ -8587,18 +8592,13 @@ function saveImeiDbLocally() {
                 devs.forEach(d => {
                     const isChanged = Boolean(
                         d._locallyEdited ||
-                        d.motivoCambio ||
-                        d.imeiCambio ||
-                        d.observacionCambio ||
-                        d.fechaModificacion ||
-                        d.tipoAccion ||
-                        (d.imei && String(d.imei).trim() !== String(d.imeiOriginal || '').trim()) ||
-                        (d.modeloAnterior && d.modelo !== d.modeloAnterior)
+                        (String(d.imei || '').trim() !== String(d.imeiOriginal || '').trim())
                     );
                     if (isChanged) {
                         if (!edits[store]) edits[store] = [];
                         edits[store].push({
                             id: d.id,
+                            excelRow: d.excelRow || null,
                             mesa: d.mesa,
                             posicion: d.posicion,
                             excelPosicion: d.excelPosicion,
@@ -8621,11 +8621,12 @@ function saveImeiDbLocally() {
             }
         });
         if (Object.keys(edits).length > 0) {
-            localStorage.setItem('xiaomi_imei_edits_v187', JSON.stringify(edits));
+            localStorage.setItem('xiaomi_imei_edits_v254', JSON.stringify(edits));
         } else {
-            localStorage.removeItem('xiaomi_imei_edits_v187');
+            localStorage.removeItem('xiaomi_imei_edits_v254');
         }
-        // Limpieza proactiva de versiones anteriores pesadas
+        // Limpieza proactiva de versiones anteriores (incluyendo v187 con deltas antiguos)
+        localStorage.removeItem('xiaomi_imei_edits_v187');
         localStorage.removeItem('xiaomi_imei_edits_v168');
         localStorage.removeItem('xiaomi_imei_db_v163');
         localStorage.removeItem('xiaomi_imei_db_v162');
@@ -8682,14 +8683,8 @@ function initLocalImeiDatabase() {
 
     const isRealUserDelta = (savedDev) => Boolean(
         savedDev && (
-            savedDev._locallyEdited ||
-            savedDev.tipoAccion ||
-            savedDev.motivoCambio ||
-            savedDev.observacionCambio ||
-            savedDev.fechaModificacion ||
-            savedDev.imeiCambio ||
-            savedDev.modeloCambio ||
-            (savedDev.imei && String(savedDev.imei).trim() !== String(savedDev.imeiOriginal || '').trim())
+            savedDev._locallyEdited === true ||
+            (String(savedDev.imei || '').trim() !== String(savedDev.imeiOriginal || '').trim())
         )
     );
 
@@ -8697,9 +8692,11 @@ function initLocalImeiDatabase() {
     if (window.REAL_STORES_DATA && window.REAL_STORES_DATA.imei_db) {
         const baseDb = JSON.parse(JSON.stringify(window.REAL_STORES_DATA.imei_db));
 
-        // Fusionar ediciones reales guardadas localmente (descartando dummies residuales sin acción)
+        // Fusionar ediciones reales guardadas localmente (descartando cachés antiguos v187/v168)
         try {
-            const editsStr = localStorage.getItem('xiaomi_imei_edits_v187') || localStorage.getItem('xiaomi_imei_edits_v168');
+            localStorage.removeItem('xiaomi_imei_edits_v187');
+            localStorage.removeItem('xiaomi_imei_edits_v168');
+            const editsStr = localStorage.getItem('xiaomi_imei_edits_v254');
             let hasAppliedEdits = false;
 
             if (editsStr) {
@@ -8714,9 +8711,8 @@ function initLocalImeiDatabase() {
                                 savedList.forEach(savedDev => {
                                     if (!isRealUserDelta(savedDev)) return;
                                     const targetDev = baseDb[targetKey].find(d =>
-                                        d.id === savedDev.id ||
-                                        (d.mesa === savedDev.mesa && (d.excelPosicion || d.posicion) === (savedDev.excelPosicion || savedDev.posicion)) ||
-                                        (d.mesa === savedDev.mesa && savedDev.modelo && normalizeString(d.modelo) === normalizeString(savedDev.modelo))
+                                        (savedDev.excelRow && d.excelRow && Number(d.excelRow) === Number(savedDev.excelRow)) ||
+                                        (savedDev.id && d.id === savedDev.id)
                                     );
                                     if (targetDev) {
                                         if (savedDev.modelo) targetDev.modelo = savedDev.modelo;
@@ -8851,6 +8847,11 @@ window.initImeisView = function() {
     }
     if (typeof window.refreshLiveTiendasInBackground === 'function') {
         window.refreshLiveTiendasInBackground(false);
+    }
+    const nowPullTs = Date.now();
+    if (typeof window.syncWithFeishuLive === 'function' && (!window._lastLiveImeiPullAt || (nowPullTs - window._lastLiveImeiPullAt) >= 15000)) {
+        window._lastLiveImeiPullAt = nowPullTs;
+        window.syncWithFeishuLive(true);
     }
     
     const stores = getUserAccessibleStores();
@@ -9433,29 +9434,9 @@ window.getFurnitureGroupInfo = function(rawMesa) {
 };
 
 window.getFurnitureItemSortKey = function(dev) {
-    const clean = String((dev && dev.mesa) || '').trim();
-    const lower = clean.toLowerCase();
     const excelRow = Number(dev && dev.excelRow) || 999999;
     const origPos = Number(dev && (dev.excelPosicion !== undefined ? dev.excelPosicion : dev.posicion)) || 0;
-
-    if (lower.startsWith('columna')) {
-        const colMatch = clean.match(/columna\s*(\d+)/i);
-        const blkMatch = clean.match(/bloque\s*(\d+)/i);
-        const cNum = colMatch ? parseInt(colMatch[1], 10) : 99;
-        const bNum = blkMatch ? parseInt(blkMatch[1], 10) : 99;
-        return [cNum, 0, bNum, excelRow, origPos];
-    }
-    if (lower.startsWith('wall')) {
-        const isEspecial = /^wall\s+especial\b/i.test(clean);
-        const wMatch = clean.match(/wall\s*(\d+)/i);
-        const wNum = isEspecial ? 50 : (wMatch ? parseInt(wMatch[1], 10) : 99);
-        const subOrder = lower.includes('conectividad') ? 1 : (lower.includes('lifestyle') ? 2 : 0);
-        const blkMatch = clean.match(/bloque\s*(\d+)/i);
-        const posMatch = clean.match(/posici[oó]n\s*(\d+)/i);
-        const bNum = posMatch ? parseInt(posMatch[1], 10) : (blkMatch ? parseInt(blkMatch[1], 10) : 99);
-        return [wNum, subOrder, bNum, excelRow, origPos];
-    }
-    return [0, 0, origPos, excelRow, 0];
+    return [excelRow, origPos];
 };
 
 window.normalizeUnifiedFurniturePositions = function(devicesList) {
@@ -16958,7 +16939,10 @@ window.rebuildImeiDbFromSheetRecords = function(records, storeMesas) {
     saveStoreMesasLocally();
 
     // El Sheet en vivo pasa a ser la fuente autoritativa; limpiar deltas antiguos
-    try { localStorage.removeItem('xiaomi_imei_edits_v187'); } catch (e) {}
+    try {
+        localStorage.removeItem('xiaomi_imei_edits_v254');
+        localStorage.removeItem('xiaomi_imei_edits_v187');
+    } catch (e) {}
 
     return {
         totalDevices,
@@ -16976,6 +16960,7 @@ window.applyLiveSheetPull = function(res, options = {}) {
     if (!res || !res.success) {
         return { handled: false, rebuilt: false, appliedCount: 0 };
     }
+    window._lastLiveImeiPullAt = Date.now();
 
     if (res.hasLiveTiendas && Array.isArray(res.tiendas) && typeof window.applyLiveTiendasUpdate === 'function') {
         window.applyLiveTiendasUpdate(res.tiendas, { refreshUI: false });
@@ -19893,6 +19878,10 @@ window.submitAddImeiDevice = async function(event) {
         if (typeof window.renderStoreImeis === 'function') window.renderStoreImeis();
         if (typeof window.calculateCampaignTotals === 'function') window.calculateCampaignTotals();
         if (typeof window.updateDashboardImeisWidget === 'function') window.updateDashboardImeisWidget();
+
+        if (res.insertedInPlace && typeof window.syncWithFeishuLive === 'function') {
+            setTimeout(() => { window.syncWithFeishuLive(true); }, 400);
+        }
 
         if (typeof window.showToast === 'function') {
             window.showToast(`✅ ${modelo} añadido en LDUS DUMMY STOCK (Fila ${res.row || '-'})`, 'success');
