@@ -2378,6 +2378,7 @@ function _getFurnitureKind(mesa) {
   const s = normalizeAuthStr(mesa || 'mesa 1');
   if (s.indexOf('columna') === 0) return 'columna';
   if (s.indexOf('wall') === 0) return 'wall';
+  if (s.indexOf('lineal') === 0 || s.indexOf('wearable') !== -1) return 'wearables';
   if (s.indexOf('mesa') === 0 || /^\d+$/.test(s)) return 'mesa';
   return 'other';
 }

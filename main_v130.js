@@ -3,7 +3,7 @@
  */
 
 const APP_CONFIG = {
-    scriptUrl: 'https://script.google.com/macros/s/AKfycbwJ-KiG094bndJ7rXAGy4tU_zVNkBzJAJfNC2D0G11UUasc67GBafX3TPvvnVhFNVrfXA/exec',
+    scriptUrl: 'https://script.google.com/macros/s/AKfycbxvNZ9fsJjrrogaXi5n1CAl4GyKgJXTc374nUVDUfnS-7qDk8UQocDTq-eN6S2rT0i14Q/exec',
     currentUser: null,
     currentReport: {
         category: '',
@@ -356,6 +356,7 @@ function ensureAdminStoresHydrated() {
                 'Url Guia': s['Url Guia'] || '',
                 'Tipo de mesa': s['Tipo de mesa'] || '',
                 'Tamaño wall': s['Tamaño wall'] || '',
+                'Lineal Wearables': s['Lineal Wearables'] || '',
                 gpv: s.gpv || s.usuario || '',
                 usuario: s.usuario || s.gpv || '',
                 area: z,
@@ -392,6 +393,7 @@ function ensureAdminStoresHydrated() {
                 if (!t['Url Guia'] && m['Url Guia']) t['Url Guia'] = m['Url Guia'];
                 if (!t['Tipo de mesa'] && m['Tipo de mesa']) t['Tipo de mesa'] = m['Tipo de mesa'];
                 if (!t['Tamaño wall'] && m['Tamaño wall']) t['Tamaño wall'] = m['Tamaño wall'];
+                if (!t['Lineal Wearables'] && m['Lineal Wearables']) t['Lineal Wearables'] = m['Lineal Wearables'];
             }
 
             const z = window.getStoreAMZone(t);
@@ -910,7 +912,8 @@ window.getFilteredTiendasList = function() {
             if (t[key.toUpperCase()] !== undefined && t[key.toUpperCase()] !== null) return parseFloat(t[key.toUpperCase()]) || 0;
             return 0;
         };
-        if (getValNum('Mesa') === 0 && getValNum('Columna') === 0 && getValNum('Wall') === 0) return false;
+        const lwVal = String(t['Lineal Wearables'] || '').trim();
+        if (getValNum('Mesa') === 0 && getValNum('Columna') === 0 && getValNum('Wall') === 0 && !lwVal) return false;
 
         return true;
     });
@@ -955,10 +958,11 @@ window.renderTiendasGrid = function() {
         const valWall = parseFloat(getVal('Wall')) || 0;
         const valLightboxWall = getVal('Lightbox Wall');
         const valTamanoWall = String(getStr('Tamaño wall') || '').trim();
+        const valLinealWearables = String(getStr('Lineal Wearables') || '').trim();
         const valUrl = getStr('Url Guia');
 
-        // No mostrar la tienda si las 3 mtricas son 0
-        if (valMesa === 0 && valColumna === 0 && valWall === 0) {
+        // No mostrar la tienda si todas las métricas de mobiliario son 0
+        if (valMesa === 0 && valColumna === 0 && valWall === 0 && !valLinealWearables) {
             return;
         }
 
@@ -1064,8 +1068,20 @@ window.renderTiendasGrid = function() {
                 </div>
             `;
         }
+
+        if (valLinealWearables) {
+            html += `
+                <!-- Lineal Wearables -->
+                <div style="display: flex; flex-direction: column; align-items: center; cursor: pointer; min-width: 45px;" onclick="const s = this.querySelector('.subcat-content'); s.style.display = s.style.display === 'none' ? 'block' : 'none';" title="Ver detalle Lineal Wearables">
+                    <i class="fas fa-stopwatch" style="font-size: 1.15rem; color: #16a34a; margin-top: 2px;"></i>
+                    <span style="font-size: 0.8rem; font-weight: bold; margin-top: 4px; color: #16a34a;">${escapeHtml(valLinealWearables)}</span>
+                    <span style="font-size: 0.65rem; color: #16a34a; font-weight: 600;">Wearables</span>
+                    <div class="subcat-content" style="display: none; font-size: 0.7rem; color: #166534; margin-top: 4px; text-align: center; background: #f0fdf4; padding: 4px; border-radius: 4px; border: 1px solid #bbf7d0;">Lineal Wearables<br><b>${escapeHtml(valLinealWearables)} posiciones</b></div>
+                </div>
+            `;
+        }
         
-        if (valMesa > 0 || valColumna > 0 || valWall > 0) {
+        if (valMesa > 0 || valColumna > 0 || valWall > 0 || valLinealWearables) {
             html += `
                 <!-- Url Guia -> Planograma Completo de la Tienda -->
                 <div style="display: flex; flex-direction: column; align-items: center; cursor: pointer; margin-left: auto;" onclick="event.stopPropagation(); window.navigateToPlanogramForStore(${valMesa}, '${safeTiendaNombre}')" title="Ver planograma 3D completo de esta tienda (Mesas, Wall, Columna o Caso Especial)">
@@ -8541,7 +8557,8 @@ function computeLiveTiendasFingerprint(tiendas) {
             const col = String(t.Columna !== undefined ? t.Columna : '').trim();
             const w = String(t.Wall !== undefined ? t.Wall : '').trim();
             const tw = String(t['Tamaño wall'] !== undefined ? t['Tamaño wall'] : '').trim();
-            return `${n}|${c}|${r}|${u}|${a}|${m}|${col}|${w}|${tw}`;
+            const lw = String(t['Lineal Wearables'] !== undefined ? t['Lineal Wearables'] : '').trim();
+            return `${n}|${c}|${r}|${u}|${a}|${m}|${col}|${w}|${tw}|${lw}`;
         })
         .sort()
         .join(';;');
@@ -9485,7 +9502,10 @@ window.getFurnitureGroupInfo = function(rawMesa) {
         const wKey = isEsp ? 'especial' : (wMatch ? (parseInt(wMatch[1], 10) || 1) : 1);
         return { groupKey: 'Wall', unitKey: `wall:${wKey}`, kind: 'wall', sortKey: [2, 0] };
     }
-    return { groupKey: clean, unitKey: `other:${lower}`, kind: 'other', sortKey: [3, 0] };
+    if (lower.startsWith('lineal') || lower.includes('wearable')) {
+        return { groupKey: 'Lineal Wearables', unitKey: 'wearables:1', kind: 'wearables', sortKey: [3, 0] };
+    }
+    return { groupKey: clean, unitKey: `other:${lower}`, kind: 'other', sortKey: [4, 0] };
 };
 
 window.getFurnitureItemSortKey = function(dev) {
@@ -9504,7 +9524,7 @@ window.normalizeUnifiedFurniturePositions = function(devicesList) {
         }
         return 0;
     };
-    ['columna', 'wall'].forEach(targetKind => {
+    ['columna', 'wall', 'wearables'].forEach(targetKind => {
         const items = devicesList.filter(d => d && window.getFurnitureGroupInfo(d.mesa).kind === targetKind);
         items.sort((a, b) => cmpKeys(window.getFurnitureItemSortKey(a), window.getFurnitureItemSortKey(b)));
         items.forEach((d, idx) => {
@@ -9669,13 +9689,17 @@ window.renderStoreImeis = function() {
             ? `<i class="fas fa-columns" style="color: #0284c7; font-size: 15px;"></i>`
             : (groupKind === 'wall'
                 ? `<i class="fas fa-border-all" style="color: #7c3aed; font-size: 15px;"></i>`
-                : `<span style="display:inline-block; width: 18px; height: 13px; border-top: 3px solid var(--mi-orange); border-left: 2px solid var(--mi-orange); border-right: 2px solid var(--mi-orange); border-radius: 2px 2px 0 0;"></span>`);
+                : (groupKind === 'wearables'
+                    ? `<i class="fas fa-stopwatch" style="color: #16a34a; font-size: 15px;"></i>`
+                    : `<span style="display:inline-block; width: 18px; height: 13px; border-top: 3px solid var(--mi-orange); border-left: 2px solid var(--mi-orange); border-right: 2px solid var(--mi-orange); border-radius: 2px 2px 0 0;"></span>`));
 
-        const headerAccentColor = groupKind === 'columna' ? '#0369a1' : (groupKind === 'wall' ? '#6d28d9' : '');
+        const headerAccentColor = groupKind === 'columna' ? '#0369a1' : (groupKind === 'wall' ? '#6d28d9' : (groupKind === 'wearables' ? '#15803d' : ''));
 
         const headerSubtitle = (groupKind === 'columna' || groupKind === 'wall')
             ? `(${devicesInMesa.length} terminales · izq. a der.)`
-            : `(${devicesInMesa.length} terminales)`;
+            : (groupKind === 'wearables'
+                ? `(${devicesInMesa.length} terminales · orden zigzag)`
+                : `(${devicesInMesa.length} terminales)`);
 
         let mesaHeaderHtml = `
             <div class="imei-table-header">
@@ -14003,6 +14027,44 @@ window.getStoreSpecialCaseId = function(storeObjOrName) {
     return null;
 };
 
+window.getStoreWearableLinealInfo = function(storeObj) {
+    if (!storeObj || typeof storeObj !== 'object') return null;
+    const rawVal = storeObj['Lineal Wearables'] !== undefined
+        ? storeObj['Lineal Wearables']
+        : (storeObj.linealWearables !== undefined ? storeObj.linealWearables : '');
+    const rawStr = String(rawVal || '').trim();
+    if (!rawStr) return null;
+    const m = rawStr.match(/\d+/);
+    const positions = m ? parseInt(m[0], 10) : 0;
+    if (!positions || positions <= 0) return null;
+
+    const cuenta = String(storeObj.cuenta || storeObj.retail || '').toLowerCase();
+    const nombre = String(storeObj.nombre || storeObj.tienda || '').toLowerCase();
+    const isEci = cuenta.includes('eci') || cuenta.includes('corte') || nombre.startsWith('eci') || rawStr.toLowerCase().includes('eci');
+
+    let filterKey = 'mm7';
+    if (isEci) {
+        filterKey = 'eci6';
+    } else if (positions >= 9) {
+        filterKey = 'mm9';
+    } else if (positions === 8) {
+        filterKey = 'mm8';
+    } else if (positions === 7) {
+        filterKey = 'mm7';
+    } else {
+        filterKey = 'mm6';
+    }
+    const label = isEci ? `ECI · ${positions} Pos.` : `MM · ${positions} Pos.`;
+    return {
+        positions,
+        filterKey,
+        linealId: `wear-${filterKey}`,
+        isEci,
+        label,
+        raw: rawStr
+    };
+};
+
 // ==================================================
 // MÓDULOS 3D VOLUMÉTRICOS: WALL, COLUMNA, CABECERA ECI & LINEAL WEARABLES
 // ==================================================
@@ -14394,12 +14456,12 @@ window.wrapRetailCabeceraEci3D = function(cabeceraId, title = '03. Cabecera ECI 
     `;
 };
 
-// 4. Mueble LINEAL DE WEARABLES 3D Volumétrico (Grada Escalonada de 2 Alturas)
-window.wrapRetailWearableLineal3D = function(linealId, title, subtitle, badgeText, upperItems, lowerItems) {
+// 4. Mueble LINEAL DE WEARABLES 3D Volumétrico (Grada Escalonada de 2 Alturas en Orden Zigzag)
+window.wrapRetailWearableLineal3D = function(linealId, title, subtitle, badgeText, upperItems, lowerItems, forceVisible = false) {
     const renderWearRow = (items) => items.map((it, idx) => window.renderRetailSlot({
         model: it.m,
         badgeColor: it.b || 'orange',
-        typeBadge: `${idx + 1}. ${it.t || 'Wear'}`,
+        typeBadge: it.pos ? `Pos ${it.pos} · ${it.t || 'Wear'}` : `${idx + 1}. ${it.t || 'Wear'}`,
         deviceType: 'watch',
         color: it.c || 'black',
         specs: it.s || it.m
@@ -14407,7 +14469,7 @@ window.wrapRetailWearableLineal3D = function(linealId, title, subtitle, badgeTex
 
     const isDoubleTier = Boolean(lowerItems && lowerItems.length > 0);
     const wFilter = window.currentWearableLinealFilter || 'all';
-    const isVisible = (wFilter === 'all' || wFilter === linealId);
+    const isVisible = Boolean(forceVisible) || wFilter === 'all' || wFilter === linealId || (`wear-${wFilter}`) === linealId;
 
     return `
         <div class="retail-showroom-wrapper wearable-lineal-card" id="showroom-${linealId}" data-lineal-id="${linealId}" style="display: ${isVisible ? 'block' : 'none'}; margin-bottom: 28px;">
@@ -14464,7 +14526,7 @@ window.wrapRetailWearableLineal3D = function(linealId, title, subtitle, badgeTex
                             </div>
                             <div class="step-riser-upper">
                                 <i class="fas fa-grip-lines" style="color: var(--mi-orange); margin-right: 8px;"></i>
-                                NIVEL SUPERIOR (${upperItems.length} POSICIONES) · ${subtitle || ''}
+                                NIVEL SUPERIOR (${upperItems.length} POSICIONES) · ${subtitle || ''} · Zigzag: Pos 1 Sup → Pos 2 Inf → Pos 3 Sup...
                             </div>
                         </div>
 
@@ -14494,6 +14556,108 @@ window.wrapRetailWearableLineal3D = function(linealId, title, subtitle, badgeTex
             </div>
         </div>
     `;
+};
+
+window.WEARABLE_LINEAL_SPECS = {
+    mm9: {
+        defaultId: 'wear-mm9',
+        title: 'MediaMarkt · Lineal Wearables 9 Posiciones (5 Sup. + 4 Inf.)',
+        subtitle: 'Orden zigzag de mayor a menor precio',
+        badge: 'MEDIAMARKT · 9 POSICIONES',
+        upper: [
+            { pos: 1, m: 'Xiaomi Watch 5 46mm Black', t: 'Sup' },
+            { pos: 3, m: 'Xiaomi Watch S5', t: 'Sup' },
+            { pos: 5, m: 'REDMI Watch 6 Lite Black', t: 'Sup' },
+            { pos: 7, m: 'Xiaomi Smart Band 11', t: 'Sup · Nuevo', s: 'Xiaomi Smart Band 11 (Nuevo · Antes Band 9 Active)' },
+            { pos: 9, m: 'Xiaomi Smart Band 11 Active Black', t: 'Sup' }
+        ],
+        lower: [
+            { pos: 2, m: 'Xiaomi Watch 5', t: 'Inf · Nuevo', s: 'Xiaomi Watch 5 (Nuevo · Sustituye a Xiaomi Watch S4)' },
+            { pos: 4, m: 'REDMI Watch 6 Black', t: 'Inf' },
+            { pos: 6, m: 'REDMI Watch 6 Active Midnight', t: 'Inf' },
+            { pos: 8, m: 'Xiaomi Watch S5 41mm', t: 'Inf · Nuevo', c: 'gold', s: 'Xiaomi Watch S5 41mm (Nuevo · Antes Band 10)' }
+        ]
+    },
+    mm8: {
+        defaultId: 'wear-mm8',
+        title: 'MediaMarkt · Lineal Wearables 8 Posiciones (4 Sup. + 4 Inf.)',
+        subtitle: 'Doble altura simétrica 4 + 4 en zigzag',
+        badge: 'MEDIAMARKT · 8 POSICIONES',
+        upper: [
+            { pos: 1, m: 'Xiaomi Watch S5 46mm', t: 'Sup' },
+            { pos: 3, m: 'Xiaomi Watch S5 41mm Black', t: 'Sup · Nuevo', s: 'Xiaomi Watch S5 41mm Black (Nuevo · Antes Watch S4 41mm)' },
+            { pos: 5, m: 'REDMI Watch 6 Lite Black', t: 'Sup' },
+            { pos: 7, m: 'Xiaomi Smart Band 11', t: 'Sup · Nuevo', s: 'Xiaomi Smart Band 11 (Nuevo · Antes Band 9 Active)' }
+        ],
+        lower: [
+            { pos: 2, m: 'Xiaomi Watch 5', t: 'Inf · Nuevo', s: 'Xiaomi Watch 5 (Nuevo · Sustituye a Xiaomi Smart Band 10)' },
+            { pos: 4, m: 'REDMI Watch 6 Black', t: 'Inf' },
+            { pos: 6, m: 'REDMI Watch 6 Active Midnight', t: 'Inf' },
+            { pos: 8, m: 'Xiaomi Smart Band 11 Active Black', t: 'Inf' }
+        ]
+    },
+    mm7: {
+        defaultId: 'wear-mm7',
+        title: 'MediaMarkt · Lineal Wearables 7 Posiciones (4 Sup. + 3 Inf.)',
+        subtitle: 'Doble altura 4 + 3 en zigzag',
+        badge: 'MEDIAMARKT · 7 POSICIONES',
+        upper: [
+            { pos: 1, m: 'Xiaomi Watch 5', t: 'Sup · Nuevo', s: 'Xiaomi Watch 5 (Nuevo · Sustituye a Xiaomi Watch S4 47 mm)' },
+            { pos: 3, m: 'REDMI Watch 5 Black', t: 'Sup' },
+            { pos: 5, m: 'REDMI Watch 6 Active Midnight', t: 'Sup' },
+            { pos: 7, m: 'Xiaomi Smart Band 11 Active Black', t: 'Sup' }
+        ],
+        lower: [
+            { pos: 2, m: 'Xiaomi Watch S5 41mm Black', t: 'Inf · Nuevo', s: 'Xiaomi Watch S5 41mm Black (Nuevo · Antes Watch S4 41mm)' },
+            { pos: 4, m: 'REDMI Watch 6 Lite Black', t: 'Inf' },
+            { pos: 6, m: 'Xiaomi Smart Band 11', t: 'Inf · Nuevo', s: 'Xiaomi Smart Band 11 (Nuevo · Antes Band 9 Active)' }
+        ]
+    },
+    mm6: {
+        defaultId: 'wear-mm6',
+        title: 'MediaMarkt · Lineal Wearables 6 Posiciones (3 Sup. + 3 Inf.)',
+        subtitle: 'Doble altura compacta 3 + 3 en zigzag',
+        badge: 'MEDIAMARKT · 6 POSICIONES',
+        upper: [
+            { pos: 1, m: 'Xiaomi Watch 5 Black', t: 'Sup' },
+            { pos: 3, m: 'Xiaomi Watch S5 41mm Black', t: 'Sup · Nuevo', s: 'Xiaomi Watch S5 41mm Black (Nuevo · Antes Watch S4 41mm)' },
+            { pos: 5, m: 'Xiaomi Smart Band 11', t: 'Sup · Nuevo', s: 'Xiaomi Smart Band 11 (Nuevo · Antes Band 10)' }
+        ],
+        lower: [
+            { pos: 2, m: 'Xiaomi Watch S5 46mm', t: 'Inf' },
+            { pos: 4, m: 'REDMI Watch 6 Black', t: 'Inf' },
+            { pos: 6, m: 'Xiaomi Smart Band 11 Active Black', t: 'Inf' }
+        ]
+    },
+    eci6: {
+        defaultId: 'wear-eci6',
+        title: 'El Corte Inglés · Lineal Wearables 6 Posiciones (1 Fila Horizontal)',
+        subtitle: 'Exposición lineal en 1 única fila de 6 soportes',
+        badge: 'EL CORTE INGLÉS · 6 POSICIONES',
+        upper: [
+            { pos: 1, m: 'Xiaomi Watch 5 Black', t: 'Pos' },
+            { pos: 2, m: 'Xiaomi Watch S5 Silver', t: 'Pos', c: 'silver' },
+            { pos: 3, m: 'REDMI Watch 6 Lite Silver', t: 'Pos', c: 'silver' },
+            { pos: 4, m: 'REDMI Watch 6 Active Black', t: 'Pos' },
+            { pos: 5, m: 'Xiaomi Smart Band 11 Active', t: 'Pos' },
+            { pos: 6, m: 'Xiaomi Smart Band 11', t: 'Pos · Nuevo', s: 'Xiaomi Smart Band 11 (Nuevo · Antes Band 9 Pro)' }
+        ],
+        lower: null
+    }
+};
+
+window.getWearableLineal3DHtml = function(filterKey, customId, customTitle, forceVisible = false) {
+    const spec = window.WEARABLE_LINEAL_SPECS[filterKey];
+    if (!spec) return '';
+    return window.wrapRetailWearableLineal3D(
+        customId || spec.defaultId,
+        customTitle || spec.title,
+        spec.subtitle,
+        spec.badge,
+        spec.upper,
+        spec.lower,
+        forceVisible
+    );
 };
 
 // Helpers de conveniencia para Wall Estándar, Columna Estándar y Cabecera ECI
@@ -14873,6 +15037,7 @@ window.renderSelectedStoreFurnitureHeader = function() {
     const cols = Number(s.Columna) || 0;
     const walls = Number(s.Wall) || 0;
     const isCab = window.isStoreCabeceraEci(s);
+    const wInfo = window.getStoreWearableLinealInfo ? window.getStoreWearableLinealInfo(s) : null;
     const specId = window.getStoreSpecialCaseId(s);
     const sDevs = getStoreImeiDevices(s.nombre) || [];
     const hasPad8Pro = sDevs.some(d => (d.modelo || '').toLowerCase().includes('pad 8 pro'));
@@ -14895,6 +15060,7 @@ window.renderSelectedStoreFurnitureHeader = function() {
                             <span><i class="fas fa-table" style="color: var(--mi-orange);"></i> <b>${mesas}</b> ${mesas === 1 ? 'Mesa' : 'Mesas'} ${s['Top Table'] ? `(${s['Top Table']})` : ''}</span>
                             <span><i class="fas fa-columns" style="color: #0284c7;"></i> <b>${cols}</b> ${cols === 1 ? 'Columna' : 'Columnas'}</span>
                             <span><i class="fas fa-th-large" style="color: #7c3aed;"></i> <b>${walls}</b> ${walls === 1 ? 'Wall' : 'Walls'}</span>
+                            ${wInfo ? `<span><i class="fas fa-stopwatch" style="color: #16a34a;"></i> <b>${wInfo.positions} pos.</b> Lineal Wearables</span>` : ''}
                             <span><i class="fas fa-tablet-alt" style="color: ${hasPad8Pro ? '#2563eb' : '#16a34a'};"></i> ${hasPad8Pro ? 'Con Xiaomi Pad 8 Pro (Variante B)' : 'Sin Pad 8 Pro (Variante A)'}</span>
                         </div>
                     </div>
@@ -14908,6 +15074,7 @@ window.renderSelectedStoreFurnitureHeader = function() {
                     ${specId ? `<button type="button" onclick="window.switchClusterTab('especiales')" style="padding: 6px 12px; border-radius: 8px; border: 1.5px solid #f59e0b; background: #fffbeb; color: #b45309; font-size: 11.5px; font-weight: 800; cursor: pointer;"><i class="fas fa-star"></i> Ver Planograma Especial</button>` : ''}
                     ${(!isAlcampo && !isCarrefour && mesas > 0) ? `<button type="button" onclick="window.switchClusterTab(${mesas >= 3 ? 3 : (mesas === 2 ? 2 : 1)})" style="padding: 6px 12px; border-radius: 8px; border: 1.5px solid #fdba74; background: #fff; color: #ea580c; font-size: 11.5px; font-weight: 800; cursor: pointer;"><i class="fas fa-table"></i> Mesas (${mesas})</button>` : ''}
                     ${(walls > 0 || cols > 0) ? `<button type="button" onclick="window.switchClusterTab('wall_col')" style="padding: 6px 12px; border-radius: 8px; border: 1.5px solid #93c5fd; background: #eff6ff; color: #1d4ed8; font-size: 11.5px; font-weight: 800; cursor: pointer;"><i class="fas fa-columns"></i> Wall (${walls}) / Col (${cols})</button>` : ''}
+                    ${wInfo ? `<button type="button" onclick="window.currentWearableLinealFilter='${wInfo.filterKey}'; window.switchClusterTab('wearables')" style="padding: 6px 12px; border-radius: 8px; border: 1.5px solid #86efac; background: #f0fdf4; color: #15803d; font-size: 11.5px; font-weight: 800; cursor: pointer;"><i class="fas fa-stopwatch"></i> Lineal Wearables (${wInfo.positions} pos.)</button>` : ''}
                     ${isCab ? `<button type="button" onclick="window.switchClusterTab('cabecera_posm')" style="padding: 6px 12px; border-radius: 8px; border: 1.5px solid #fca5a5; background: #fef2f2; color: #b91c1c; font-size: 11.5px; font-weight: 800; cursor: pointer;"><i class="fas fa-crown"></i> Cabecera ECI</button>` : ''}
                     <button type="button" onclick="window.clearSelectedPlanogramStore()" style="padding: 6px 10px; border-radius: 8px; border: 1px solid #cbd5e1; background: #f8fafc; color: #64748b; font-size: 11.5px; font-weight: 700; cursor: pointer;" title="Quitar filtro de tienda"><i class="fas fa-times"></i></button>
                 </div>
@@ -14924,13 +15091,14 @@ window.renderSelectedStoreExtraFurniture = function(currentTab, dragTableIds = [
     const cols = Number(s.Columna) || 0;
     const walls = Number(s.Wall) || 0;
     const isCab = window.isStoreCabeceraEci(s);
-    if (cols === 0 && walls === 0 && !isCab) return '';
+    const wInfo = window.getStoreWearableLinealInfo ? window.getStoreWearableLinealInfo(s) : null;
+    if (cols === 0 && walls === 0 && !isCab && !wInfo) return '';
 
     let extraHtml = `
         <div style="margin-top: 36px; padding-top: 24px; border-top: 2px dashed #fdba74;">
             <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 20px;">
                 <span style="background: var(--mi-orange); color: white; padding: 5px 12px; border-radius: 8px; font-size: 11px; font-weight: 800; text-transform: uppercase;">Mobiliario 3D Adicional de ${s.nombre}</span>
-                <span style="font-size: 13px; color: #475569; font-weight: 700;">Esta tienda cuenta además con ${[walls > 0 ? `${walls} Wall` : '', cols > 0 ? `${cols} Columna${cols > 1 ? 's' : ''}` : '', isCab ? 'Cabecera ECI' : ''].filter(Boolean).join(' + ')}:</span>
+                <span style="font-size: 13px; color: #475569; font-weight: 700;">Esta tienda cuenta además con ${[walls > 0 ? `${walls} Wall` : '', cols > 0 ? `${cols} Columna${cols > 1 ? 's' : ''}` : '', isCab ? 'Cabecera ECI' : '', wInfo ? `Lineal Wearables (${wInfo.positions} pos.)` : ''].filter(Boolean).join(' + ')}:</span>
             </div>
     `;
     if (isCab) {
@@ -14944,6 +15112,10 @@ window.renderSelectedStoreExtraFurniture = function(currentTab, dragTableIds = [
     if (cols > 0) {
         dragTableIds.push('store-col');
         extraHtml += window.getStandardColumna3DHtml('store-col', `Columna de ${s.nombre} (${cols} ${cols === 1 ? 'Unidad' : 'Unidades'} · ${s['Lightbox Column'] || 'Xiaomi 18 Pro Series'})`);
+    }
+    if (wInfo) {
+        dragTableIds.push('store-wearables');
+        extraHtml += window.getWearableLineal3DHtml(wInfo.filterKey, 'store-wearables', `Lineal Wearables de ${s.nombre} (${wInfo.label})`, true);
     }
     extraHtml += `</div>`;
     return extraHtml;
@@ -16348,8 +16520,26 @@ window.renderVisualTableMockup = function(clusterId) {
         `;
     } else if (strTab === 'wearables') {
         // 10. LINEAL WEARABLES (MM 9, 8, 7, 6 Posiciones + ECI 6 Posiciones)
+        const selectedWInfo = (window.selectedPlanogramStore && window.getStoreWearableLinealInfo)
+            ? window.getStoreWearableLinealInfo(window.selectedPlanogramStore)
+            : null;
+        if (window.selectedPlanogramStore && !window.currentWearableLinealFilter) {
+            window.currentWearableLinealFilter = selectedWInfo ? selectedWInfo.filterKey : 'all';
+        }
         const wFilter = window.currentWearableLinealFilter || 'all';
         dragTableIds.push('wear-mm9', 'wear-mm8', 'wear-mm7', 'wear-mm6', 'wear-eci6');
+
+        const storeBannerHtml = window.selectedPlanogramStore ? (
+            selectedWInfo
+                ? `<div style="background: #f0fdf4; border: 1px solid #86efac; border-radius: 10px; padding: 10px 14px; margin-bottom: 12px; font-size: 12px; color: #166534; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
+                        <span><i class="fas fa-filter" style="color: #16a34a;"></i> <b>Filtrado automático por tienda (${escapeHtml(window.selectedPlanogramStore.nombre)}):</b> ${escapeHtml(selectedWInfo.label)}${selectedWInfo.positions !== 6 && selectedWInfo.positions !== 7 && selectedWInfo.positions !== 8 && selectedWInfo.positions !== 9 ? ' (referencia más cercana)' : ''}</span>
+                        ${wFilter !== 'all' ? `<button type="button" onclick="window.filterWearableLineal('all')" style="padding: 4px 10px; border-radius: 6px; border: 1px solid #86efac; background: #fff; color: #15803d; font-size: 11px; font-weight: 800; cursor: pointer;">Ver los 5 diseños</button>` : ''}
+                   </div>`
+                : `<div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px; padding: 10px 14px; margin-bottom: 12px; font-size: 12px; color: #475569; display: flex; align-items: center; gap: 8px;">
+                        <i class="fas fa-info-circle" style="color: #64748b;"></i>
+                        <span><b>${escapeHtml(window.selectedPlanogramStore.nombre)}</b> no tiene Lineal de Wearables asignado en Tiendas. Mostrando todos los diseños disponibles.</span>
+                   </div>`
+        ) : '';
 
         html = `
             <div class="visual-table-wrapper">
@@ -16357,7 +16547,7 @@ window.renderVisualTableMockup = function(clusterId) {
                 <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 1rem;">
                     <div>
                         <span style="background: #dcfce7; color: #15803d; font-weight: 800; font-size: 11px; padding: 3px 10px; border-radius: 6px; text-transform: uppercase;">10. LINEAL WEARABLES · MM & ECI</span>
-                        <h3 style="margin: 4px 0 0; font-size: 1.25rem; color: #0f172a; font-weight: 800;">Planograma Oficial Lineal de Wearables 3D (9, 8, 7 y 6 Posiciones)</h3>
+                        <h3 style="margin: 4px 0 0; font-size: 1.25rem; color: #0f172a; font-weight: 800;">Planograma Oficial Lineal de Wearables 3D (9, 8, 7 y 6 Posiciones · Orden Zigzag)</h3>
                     </div>
                     <div style="display: flex; gap: 6px; flex-wrap: wrap;">
                         ${[
@@ -16373,80 +16563,18 @@ window.renderVisualTableMockup = function(clusterId) {
                     </div>
                 </div>
 
+                ${storeBannerHtml}
+
                 <div style="background: #fffbeb; border: 1px solid #fcd34d; border-radius: 10px; padding: 10px 14px; margin-bottom: 1.25rem; font-size: 12px; color: #92400e; display: flex; align-items: center; gap: 8px;">
                     <i class="fas fa-exclamation-triangle" style="color: #d97706;"></i>
-                    <span><b>Nota Guía Oficial X18:</b> Pendiente recibir LDUs: <i>Xiaomi Watch S5 41 mm</i> (de momento dejamos el LDU previo donde falte stock).</span>
+                    <span><b>Nota Guía Oficial X18:</b> Pendiente recibir LDUs: <i>Xiaomi Watch S5 41 mm</i> (de momento dejamos el LDU previo donde falte stock). Ordenación zigzag: Pos 1 Sup. Izq. → Pos 2 Inf. Izq. → Pos 3 Sup. → Pos 4 Inf...</span>
                 </div>
 
-                ${window.wrapRetailWearableLineal3D('wear-mm9', 'MediaMarkt · Lineal Wearables 9 Posiciones (5 Sup. + 4 Inf.)', 'Doble altura con gama completa Xiaomi Watch & Smart Band', 'MEDIAMARKT · 9 POSICIONES',
-                    [
-                        { m: 'Xiaomi Watch 5 46mm Black', t: 'Sup 1' },
-                        { m: 'Xiaomi Watch S5', t: 'Sup 2' },
-                        { m: 'Xiaomi Watch S5 41mm', t: 'Sup 3 · Nuevo', c: 'gold', s: 'Xiaomi Watch S5 41mm (Nuevo · Antes Band 10)' },
-                        { m: 'REDMI Watch 6 Lite Black', t: 'Sup 4' },
-                        { m: 'Xiaomi Smart Band 11', t: 'Sup 5 · Nuevo', s: 'Xiaomi Smart Band 11 (Nuevo · Antes Band 9 Active)' }
-                    ],
-                    [
-                        { m: 'Xiaomi Watch 5', t: 'Inf 1 · Nuevo', s: 'Xiaomi Watch 5 (Nuevo · Sustituye a Xiaomi Watch S4)' },
-                        { m: 'REDMI Watch 6 Black', t: 'Inf 2' },
-                        { m: 'Xiaomi Smart Band 11 Active Black', t: 'Inf 3' },
-                        { m: 'REDMI Watch 6 Active Midnight', t: 'Inf 4' }
-                    ]
-                )}
-
-                ${window.wrapRetailWearableLineal3D('wear-mm8', 'MediaMarkt · Lineal Wearables 8 Posiciones (4 Sup. + 4 Inf.)', 'Doble altura simétrica 4 + 4', 'MEDIAMARKT · 8 POSICIONES',
-                    [
-                        { m: 'Xiaomi Watch S5 41mm Black', t: 'Sup 1 · Nuevo', s: 'Xiaomi Watch S5 41mm Black (Nuevo · Antes Watch S4 41mm)' },
-                        { m: 'REDMI Watch 6 Black', t: 'Sup 2' },
-                        { m: 'REDMI Watch 6 Lite Black', t: 'Sup 3' },
-                        { m: 'REDMI Watch 6 Active Midnight', t: 'Sup 4' }
-                    ],
-                    [
-                        { m: 'Xiaomi Watch S5 46mm', t: 'Inf 1' },
-                        { m: 'Xiaomi Watch 5', t: 'Inf 2 · Nuevo', s: 'Xiaomi Watch 5 (Nuevo · Sustituye a Xiaomi Smart Band 10)' },
-                        { m: 'Xiaomi Smart Band 11 Active Black', t: 'Inf 3' },
-                        { m: 'Xiaomi Smart Band 11', t: 'Inf 4 · Nuevo', s: 'Xiaomi Smart Band 11 (Nuevo · Antes Band 9 Active)' }
-                    ]
-                )}
-
-                ${window.wrapRetailWearableLineal3D('wear-mm7', 'MediaMarkt · Lineal Wearables 7 Posiciones (4 Sup. + 3 Inf.)', 'Doble altura 4 + 3', 'MEDIAMARKT · 7 POSICIONES',
-                    [
-                        { m: 'Xiaomi Watch S5 41mm Black', t: 'Sup 1 · Nuevo', s: 'Xiaomi Watch S5 41mm Black (Nuevo · Antes Watch S4 41mm)' },
-                        { m: 'REDMI Watch 5 Black', t: 'Sup 2' },
-                        { m: 'Xiaomi Smart Band 11 Active Black', t: 'Sup 3' },
-                        { m: 'Xiaomi Smart Band 11', t: 'Sup 4 · Nuevo', s: 'Xiaomi Smart Band 11 (Nuevo · Antes Band 9 Active)' }
-                    ],
-                    [
-                        { m: 'Xiaomi Watch 5', t: 'Inf 1 · Nuevo', s: 'Xiaomi Watch 5 (Nuevo · Sustituye a Xiaomi Watch S4 47 mm)' },
-                        { m: 'REDMI Watch 6 Lite Black', t: 'Inf 2' },
-                        { m: 'REDMI Watch 6 Active Midnight', t: 'Inf 3' }
-                    ]
-                )}
-
-                ${window.wrapRetailWearableLineal3D('wear-mm6', 'MediaMarkt · Lineal Wearables 6 Posiciones (3 Sup. + 3 Inf.)', 'Doble altura compacta 3 + 3', 'MEDIAMARKT · 6 POSICIONES',
-                    [
-                        { m: 'Xiaomi Watch 5 Black', t: 'Sup 1' },
-                        { m: 'Xiaomi Watch S5 41mm Black', t: 'Sup 2 · Nuevo', s: 'Xiaomi Watch S5 41mm Black (Nuevo · Antes Watch S4 41mm)' },
-                        { m: 'Xiaomi Smart Band 11', t: 'Sup 3 · Nuevo', s: 'Xiaomi Smart Band 11 (Nuevo · Antes Band 10)' }
-                    ],
-                    [
-                        { m: 'Xiaomi Watch S5 46mm', t: 'Inf 1' },
-                        { m: 'REDMI Watch 6 Black', t: 'Inf 2' },
-                        { m: 'Xiaomi Smart Band 11 Active Black', t: 'Inf 3' }
-                    ]
-                )}
-
-                ${window.wrapRetailWearableLineal3D('wear-eci6', 'El Corte Inglés · Lineal Wearables 6 Posiciones (1 Fila Horizontal)', 'Exposición lineal en 1 única fila de 6 soportes', 'EL CORTE INGLÉS · 6 POSICIONES',
-                    [
-                        { m: 'Xiaomi Watch 5 Black', t: 'Pos 1' },
-                        { m: 'Xiaomi Watch S5 Silver', t: 'Pos 2', c: 'silver' },
-                        { m: 'REDMI Watch 6 Lite Silver', t: 'Pos 3', c: 'silver' },
-                        { m: 'REDMI Watch 6 Active Black', t: 'Pos 4' },
-                        { m: 'Xiaomi Smart Band 11 Active', t: 'Pos 5' },
-                        { m: 'Xiaomi Smart Band 11', t: 'Pos 6 · Nuevo', s: 'Xiaomi Smart Band 11 (Nuevo · Antes Band 9 Pro)' }
-                    ],
-                    null
-                )}
+                ${window.getWearableLineal3DHtml('mm9')}
+                ${window.getWearableLineal3DHtml('mm8')}
+                ${window.getWearableLineal3DHtml('mm7')}
+                ${window.getWearableLineal3DHtml('mm6')}
+                ${window.getWearableLineal3DHtml('eci6')}
             </div>
         `;
     } else if (strTab === 'alcampo') {
@@ -16654,6 +16782,7 @@ window.filterWearableLineal = function(filterId) {
 window.clearSelectedPlanogramStore = function() {
     window.selectedPlanogramStore = null;
     window.currentSpecialCaseFilter = 'all';
+    window.currentWearableLinealFilter = 'all';
     const searchInput = document.getElementById('planogram-search-store');
     if (searchInput) searchInput.value = '';
     const clearBtn = document.getElementById('btn-clear-planogram-store');
@@ -16697,10 +16826,12 @@ window.populatePlanogramFilters = function() {
             const m = Number(s.Mesa) || 0;
             const c = Number(s.Columna) || 0;
             const w = Number(s.Wall) || 0;
+            const lw = s['Lineal Wearables'] ? String(s['Lineal Wearables']).trim() : '';
             const parts = [];
             if (m > 0) parts.push(`${m} ${m === 1 ? 'Mesa' : 'Mesas'}`);
             if (c > 0) parts.push(`${c} Col`);
             if (w > 0) parts.push(`${w} Wall`);
+            if (lw) parts.push(`${lw} Wear`);
             opt.label = `${s.cuenta || ''} (${parts.join(' · ') || 'Sin mobiliario'})`;
             storeDatalist.appendChild(opt);
         });
@@ -16728,10 +16859,12 @@ window.onPlanogramAccountChange = function(account) {
         const m = Number(s.Mesa) || 0;
         const c = Number(s.Columna) || 0;
         const w = Number(s.Wall) || 0;
+        const lw = s['Lineal Wearables'] ? String(s['Lineal Wearables']).trim() : '';
         const parts = [];
         if (m > 0) parts.push(`${m} ${m === 1 ? 'Mesa' : 'Mesas'}`);
         if (c > 0) parts.push(`${c} Col`);
         if (w > 0) parts.push(`${w} Wall`);
+        if (lw) parts.push(`${lw} Wear`);
         opt.label = `${s.cuenta || ''} (${parts.join(' · ') || 'Sin mobiliario'})`;
         storeDatalist.appendChild(opt);
     });
@@ -16796,6 +16929,8 @@ window.onPlanogramStoreSearch = function(query) {
         const mesas = Number(matched.Mesa) || 0;
         const cols = Number(matched.Columna) || 0;
         const walls = Number(matched.Wall) || 0;
+        const wInfo = window.getStoreWearableLinealInfo ? window.getStoreWearableLinealInfo(matched) : null;
+        window.currentWearableLinealFilter = wInfo ? wInfo.filterKey : 'all';
         const specId = window.getStoreSpecialCaseId(matched);
 
         const devices = getStoreImeiDevices(matched.nombre) || [];
@@ -16809,7 +16944,9 @@ window.onPlanogramStoreSearch = function(query) {
         const isCarrefour = cuentaNorm.includes('carrefour') || cuentaNorm.includes('crf');
 
         let targetTab = 1;
-        if (isAlcampo) {
+        if (window.currentActiveClusterTab === 'wearables' && wInfo) {
+            targetTab = 'wearables';
+        } else if (isAlcampo) {
             targetTab = 'alcampo';
         } else if (isCarrefour) {
             const isPrem = matched.isPremium || (matched.observaciones && matched.observaciones.toLowerCase().includes('premium'));
@@ -16817,6 +16954,8 @@ window.onPlanogramStoreSearch = function(query) {
         } else if (specId) {
             window.currentSpecialCaseFilter = specId;
             targetTab = 'especiales';
+        } else if (mesas === 0 && walls === 0 && cols === 0 && wInfo) {
+            targetTab = 'wearables';
         } else if (mesas === 0 && (walls > 0 || cols > 0)) {
             targetTab = 'wall_col';
         } else {
@@ -16829,6 +16968,7 @@ window.onPlanogramStoreSearch = function(query) {
         if (mesas > 0) mobParts.push(`${mesas} ${mesas === 1 ? 'Mesa' : 'Mesas'}`);
         if (cols > 0) mobParts.push(`${cols} ${cols === 1 ? 'Columna' : 'Columnas'}`);
         if (walls > 0) mobParts.push(`${walls} ${walls === 1 ? 'Wall' : 'Walls'}`);
+        if (wInfo) mobParts.push(`Lineal Wearables (${wInfo.positions} pos.)`);
         if (window.isStoreCabeceraEci(matched)) mobParts.push('Cabecera ECI');
 
         window.showToast(`📍 ${matched.nombre} (${matched.cuenta || ''}) · ${mobParts.join(' + ')}${specId ? ' · Caso Especial X18' : ''}`, 'info');
