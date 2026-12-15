@@ -1159,7 +1159,7 @@ window.exportMyStoresExcel = async function() {
         workbook.creator = 'Xiaomi Visual APP';
         workbook.created = new Date();
 
-        const wsStores = workbook.addWorksheet('Mis Tiendas');
+        const wsStores = workbook.addWorksheet('Mis Tiendas', { pageSetup: window._EXCEL_SAFE_PAGESETUP });
         wsStores.columns = [
             { header: 'Cuenta', key: 'cuenta', width: 16 },
             { header: 'Tienda / Centro', key: 'nombre', width: 32 },
@@ -1180,11 +1180,9 @@ window.exportMyStoresExcel = async function() {
             { header: 'Incidencias Activas', key: 'activeIncidents', width: 18 },
             { header: 'URL Guía', key: 'urlGuia', width: 35 }
         ];
-        wsStores.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
-        wsStores.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFF6700' } };
-        wsStores.getRow(1).alignment = { vertical: 'middle', horizontal: 'center' };
+        window._styleExcelHeaderRow(wsStores, 'FFFF6700', 'FFFFFFFF');
 
-        const wsTerms = workbook.addWorksheet('Terminales Tiendas');
+        const wsTerms = workbook.addWorksheet('Terminales Tiendas', { pageSetup: window._EXCEL_SAFE_PAGESETUP });
         wsTerms.columns = [
             { header: 'Tienda', key: 'tienda', width: 30 },
             { header: 'Cuenta', key: 'cuenta', width: 16 },
@@ -1197,9 +1195,7 @@ window.exportMyStoresExcel = async function() {
             { header: 'IMEI / S/N', key: 'imei', width: 22 },
             { header: 'Estado', key: 'estado', width: 18 }
         ];
-        wsTerms.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
-        wsTerms.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF217346' } };
-        wsTerms.getRow(1).alignment = { vertical: 'middle', horizontal: 'center' };
+        window._styleExcelHeaderRow(wsTerms, 'FF217346', 'FFFFFFFF');
 
         const reportsList = APP_CONFIG.dashboardReports || [];
 
@@ -1280,15 +1276,7 @@ window.exportMyStoresExcel = async function() {
             : `Mis_Tiendas_${stores.length}_${dateStr}.xlsx`;
 
         const buffer = await workbook.xlsx.writeBuffer();
-        const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = fileName;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
+        window._downloadExcelBuffer(buffer, fileName);
 
         if (typeof window.showToast === 'function') {
             window.showToast(`📊 Excel descargado con ${stores.length} tienda${stores.length === 1 ? '' : 's'} filtrada${stores.length === 1 ? '' : 's'}.`, 'success');
@@ -2658,6 +2646,45 @@ function getReportEnviar(r) {
 }
 window.getReportEnviar = getReportEnviar;
 
+window._EXCEL_SAFE_PAGESETUP = {
+    paperSize: 9,
+    orientation: 'landscape',
+    horizontalDpi: 300,
+    verticalDpi: 300
+};
+
+window._sanitizeExcelVal = function(val) {
+    if (val === null || val === undefined) return '';
+    if (typeof val === 'number') return Number.isFinite(val) ? val : '';
+    const str = String(val);
+    return str.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g, ' ').trim();
+};
+
+window._styleExcelHeaderRow = function(ws, bgArgb = 'FFFF6700', fontArgb = 'FFFFFFFF') {
+    const row = ws.getRow(1);
+    row.eachCell({ includeEmpty: false }, (cell) => {
+        cell.font = { bold: true, color: { argb: fontArgb } };
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: bgArgb } };
+        cell.alignment = { vertical: 'middle', horizontal: 'center' };
+    });
+};
+
+window._downloadExcelBuffer = function(buffer, fileName) {
+    const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+    const blob = new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+        if (a.parentNode) a.parentNode.removeChild(a);
+        try { URL.revokeObjectURL(url); } catch (e) {}
+    }, 15000);
+};
+
 window._ensureExcelJsLoaded = async function() {
     if (typeof ExcelJS !== 'undefined') return true;
     if (window._excelJsLoadPromise) return window._excelJsLoadPromise;
@@ -2699,7 +2726,7 @@ window._generateReportsExcelFile = async function(list, filenamePrefix = 'Report
     });
 
     const workbook = new ExcelJS.Workbook();
-    const worksheet = workbook.addWorksheet('Reportes');
+    const worksheet = workbook.addWorksheet('Reportes', { pageSetup: window._EXCEL_SAFE_PAGESETUP });
 
     const columns = [
         { header: 'ID Reporte', key: 'id', width: 15 },
@@ -2726,12 +2753,7 @@ window._generateReportsExcelFile = async function(list, filenamePrefix = 'Report
 
     worksheet.columns = columns;
 
-    worksheet.getRow(1).font = { bold: true };
-    worksheet.getRow(1).fill = {
-        type: 'pattern',
-        pattern: 'solid',
-        fgColor: { argb: 'FFF3F3F3' }
-    };
+    window._styleExcelHeaderRow(worksheet, 'FFF3F3F3', 'FF111827');
 
     list.forEach(r => {
         const est = String(r.estado || '').trim().toLowerCase();
@@ -2846,16 +2868,7 @@ window._generateReportsExcelFile = async function(list, filenamePrefix = 'Report
 
     try {
         const buffer = await workbook.xlsx.writeBuffer();
-        const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-        const url = URL.createObjectURL(blob);
-
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `${filenamePrefix}_${new Date().toISOString().slice(0, 10)}.xlsx`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
+        window._downloadExcelBuffer(buffer, `${filenamePrefix}_${new Date().toISOString().slice(0, 10)}.xlsx`);
 
         if (typeof window.showToast === 'function') {
             window.showToast(`📊 Excel descargado con ${list.length} reporte${list.length === 1 ? '' : 's'}.`, 'success');
@@ -9912,9 +9925,10 @@ window.selectActionType = function(actionType) {
                 if (imeiStar) imeiStar.style.display = 'none';
             } else {
                 if (imeiInput) {
-                    imeiInput.placeholder = 'Introduce nuevo IMEI de sustitución...';
+                    imeiInput.required = false;
+                    imeiInput.placeholder = 'Opcional si aún no hay reposición (introduce nuevo IMEI si ya se repone)...';
                 }
-                if (imeiStar) imeiStar.style.display = 'inline';
+                if (imeiStar) imeiStar.style.display = 'none';
             }
         }
     }
@@ -11408,7 +11422,7 @@ window.exportDevolucionesExcel = async function() {
             const workbook = new ExcelJS.Workbook();
             workbook.creator = 'Xiaomi Visual APP';
             workbook.created = new Date();
-            const sheet = workbook.addWorksheet('DEVOLUCIONES');
+            const sheet = workbook.addWorksheet('DEVOLUCIONES', { pageSetup: window._EXCEL_SAFE_PAGESETUP });
 
             sheet.columns = [
                 { header: 'Retailer', key: 'retailer', width: 16 },
@@ -11424,43 +11438,30 @@ window.exportDevolucionesExcel = async function() {
             ];
 
             const headerRow = sheet.getRow(1);
-            headerRow.font = { bold: true, color: { argb: 'FFFFFFFF' } };
-            headerRow.fill = {
-                type: 'pattern',
-                pattern: 'solid',
-                fgColor: { argb: 'FF217346' }
-            };
-            headerRow.alignment = { vertical: 'middle', horizontal: 'center' };
+            window._styleExcelHeaderRow(sheet, 'FF217346', 'FFFFFFFF');
             headerRow.height = 26;
 
             records.forEach(r => {
                 const row = sheet.addRow({
-                    retailer: r.retailer || '',
-                    storeCode: r.storeCode || '',
-                    tienda: r.tienda || '',
-                    dispositivo: r.dispositivo || '',
-                    fechaCheck: r.fechaCheck || '',
-                    imei: r.imei || '',
-                    estado: r.estado || 'Devolución',
-                    mueble: r.mueble || 'Mesa 1',
-                    devolucionesFF: r.devolucionesFF || '',
-                    tipoProducto: r.tipoProducto || 'LDU'
+                    retailer: window._sanitizeExcelVal(r.retailer || ''),
+                    storeCode: window._sanitizeExcelVal(r.storeCode || ''),
+                    tienda: window._sanitizeExcelVal(r.tienda || ''),
+                    dispositivo: window._sanitizeExcelVal(r.dispositivo || ''),
+                    fechaCheck: window._sanitizeExcelVal(r.fechaCheck || ''),
+                    imei: window._sanitizeExcelVal(r.imei || ''),
+                    estado: window._sanitizeExcelVal(r.estado || 'Devolución'),
+                    mueble: window._sanitizeExcelVal(r.mueble || 'Mesa 1'),
+                    devolucionesFF: window._sanitizeExcelVal(r.devolucionesFF || ''),
+                    tipoProducto: window._sanitizeExcelVal(r.tipoProducto || 'LDU')
                 });
+                row.getCell('imei').numFmt = '@';
                 row.alignment = { vertical: 'middle' };
             });
 
             const buffer = await workbook.xlsx.writeBuffer();
-            const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-            const url = window.URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
             const now = new Date();
             const dateStr = now.toISOString().slice(0, 10);
-            a.download = `Xiaomi_Devoluciones_Terminales_${dateStr}.xlsx`;
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
-            window.URL.revokeObjectURL(url);
+            window._downloadExcelBuffer(buffer, `Xiaomi_Devoluciones_Terminales_${dateStr}.xlsx`);
             window.showToast("✅ ¡Excel de Devoluciones descargado correctamente!", "success");
         } else if (typeof XLSX !== 'undefined') {
             const data = [
@@ -17672,8 +17673,8 @@ window.exportImeiExcel = async function() {
         workbook.creator = 'Xiaomi Visual APP';
         workbook.created = new Date();
 
-        const worksheet = workbook.addWorksheet('LDYS DUMMY STORE');
-        const worksheetLegacy = workbook.addWorksheet('ldus dummy');
+        const worksheet = workbook.addWorksheet('LDYS DUMMY STORE', { pageSetup: window._EXCEL_SAFE_PAGESETUP });
+        const worksheetLegacy = workbook.addWorksheet('ldus dummy', { pageSetup: window._EXCEL_SAFE_PAGESETUP });
 
         const columnsDef = [
             { header: 'Tienda', key: 'tienda', width: 28 },
@@ -17693,14 +17694,8 @@ window.exportImeiExcel = async function() {
         ];
 
         [worksheet, worksheetLegacy].forEach(ws => {
-            ws.columns = columnsDef;
-            ws.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
-            ws.getRow(1).fill = {
-                type: 'pattern',
-                pattern: 'solid',
-                fgColor: { argb: 'FFFF6700' }
-            };
-            ws.getRow(1).alignment = { vertical: 'middle', horizontal: 'center' };
+            ws.columns = columnsDef.map(c => ({ ...c }));
+            window._styleExcelHeaderRow(ws, 'FFFF6700', 'FFFFFFFF');
         });
 
         let totalExportedRows = 0;
@@ -17728,9 +17723,10 @@ window.exportImeiExcel = async function() {
             });
 
             filteredDevs.sort((a, b) => {
-                const mesaA = parseInt(String(a.mesa || '').replace(/\D/g, ''), 10) || 0;
-                const mesaB = parseInt(String(b.mesa || '').replace(/\D/g, ''), 10) || 0;
-                if (mesaA !== mesaB) return mesaA - mesaB;
+                const infoA = typeof window.getFurnitureGroupInfo === 'function' ? window.getFurnitureGroupInfo(a.mesa) : { sortKey: [0, 0] };
+                const infoB = typeof window.getFurnitureGroupInfo === 'function' ? window.getFurnitureGroupInfo(b.mesa) : { sortKey: [0, 0] };
+                if (infoA.sortKey[0] !== infoB.sortKey[0]) return infoA.sortKey[0] - infoB.sortKey[0];
+                if (infoA.sortKey[1] !== infoB.sortKey[1]) return infoA.sortKey[1] - infoB.sortKey[1];
                 return (parseInt(a.posicion, 10) || 0) - (parseInt(b.posicion, 10) || 0);
             });
 
@@ -17744,27 +17740,30 @@ window.exportImeiExcel = async function() {
                     estadoTxt = d.motivoCambio ? 'Modificado' : 'Correcto';
                 }
 
+                const posNum = parseInt(d.posicion, 10);
                 const rowData = {
-                    tienda: d.tienda || storeName,
-                    cuenta: d.cuenta || '',
-                    mesa: d.mesa,
-                    posicion: d.posicion,
-                    tipologia: d.tipologia || (d.isDummy ? 'Dummy' : 'LDU'),
-                    modelo: window.normalizeDeviceModelName(d.modelo),
-                    codigo: d.codigo || '',
-                    imei: d.isDummy ? 'N/A' : (d.imei || ''),
-                    estado: estadoTxt,
-                    tipo_accion: d.tipoAccion || (d.motivoCambio ? 'Modificado' : ''),
-                    modelo_anterior: window.normalizeDeviceModelName(d.modeloAnterior || ''),
-                    imei_anterior: d.imeiAnterior || '',
-                    observaciones: d.observacionCambio || '',
-                    fecha: d.fechaModificacion || ''
+                    tienda: window._sanitizeExcelVal(d.tienda || storeName),
+                    cuenta: window._sanitizeExcelVal(d.cuenta || ''),
+                    mesa: window._sanitizeExcelVal(d.mesa || 'Mesa 1'),
+                    posicion: Number.isFinite(posNum) ? posNum : window._sanitizeExcelVal(d.posicion),
+                    tipologia: window._sanitizeExcelVal(d.tipologia || (d.isDummy ? 'Dummy' : 'LDU')),
+                    modelo: window._sanitizeExcelVal(window.normalizeDeviceModelName(d.modelo)),
+                    codigo: window._sanitizeExcelVal(d.codigo || ''),
+                    imei: d.isDummy ? 'N/A' : window._sanitizeExcelVal(d.imei || ''),
+                    estado: window._sanitizeExcelVal(estadoTxt),
+                    tipo_accion: window._sanitizeExcelVal(d.tipoAccion || (d.motivoCambio ? 'Modificado' : '')),
+                    modelo_anterior: window._sanitizeExcelVal(window.normalizeDeviceModelName(d.modeloAnterior || '')),
+                    imei_anterior: window._sanitizeExcelVal(d.imeiAnterior || ''),
+                    observaciones: window._sanitizeExcelVal(d.observacionCambio || ''),
+                    fecha: window._sanitizeExcelVal(d.fechaModificacion || '')
                 };
 
                 totalExportedRows++;
 
                 [worksheet, worksheetLegacy].forEach(ws => {
                     const row = ws.addRow(rowData);
+                    row.getCell('imei').numFmt = '@';
+                    row.getCell('imei_anterior').numFmt = '@';
                     if (d.isDummy) {
                         row.getCell('imei').font = { color: { argb: 'FF888888' }, italic: true };
                     } else if (!d.imei || String(d.imei).trim() === '') {
@@ -17798,15 +17797,7 @@ window.exportImeiExcel = async function() {
             : `Control_IMEI_${storesToExport.length}_Tiendas_${dateStr}.xlsx`;
 
         const buffer = await workbook.xlsx.writeBuffer();
-        const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = fileName;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
+        window._downloadExcelBuffer(buffer, fileName);
 
         const scopeLabel = resolvedSelectedStore ? resolvedSelectedStore : `${storesToExport.length} tiendas`;
         window.showToast(`📊 Excel descargado (${scopeLabel} · ${totalExportedRows} terminales).`, 'success');
@@ -18447,7 +18438,7 @@ window.exportHojaRutaExcel = async function() {
         const uniqueProductKeys = Object.keys(assignedModelsMap).sort();
 
         // HOJA 1: Hoja de Ruta Tiendas (Transpuesta)
-        const sheet1 = workbook.addWorksheet('Hoja de Ruta Tiendas');
+        const sheet1 = workbook.addWorksheet('Hoja de Ruta Tiendas', { pageSetup: window._EXCEL_SAFE_PAGESETUP });
 
         const columns = [
             { header: 'Tienda', key: 'tienda', width: 28 },
@@ -18469,13 +18460,7 @@ window.exportHojaRutaExcel = async function() {
         sheet1.columns = columns;
 
         // Estilo cabecera Hoja 1
-        sheet1.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
-        sheet1.getRow(1).fill = {
-            type: 'pattern',
-            pattern: 'solid',
-            fgColor: { argb: 'FF217346' } // Excel Green
-        };
-        sheet1.getRow(1).alignment = { vertical: 'middle', horizontal: 'center' };
+        window._styleExcelHeaderRow(sheet1, 'FF217346', 'FFFFFFFF');
 
         const colTotals = {};
         let grandTotal = 0;
@@ -18537,7 +18522,7 @@ window.exportHojaRutaExcel = async function() {
         };
 
         // HOJA 2: Resumen Global de Campaña
-        const sheet2 = workbook.addWorksheet('Resumen de Cantidades');
+        const sheet2 = workbook.addWorksheet('Resumen de Cantidades', { pageSetup: window._EXCEL_SAFE_PAGESETUP });
         sheet2.columns = [
             { header: 'Código Dispositivo', key: 'codigo', width: 20 },
             { header: 'Modelo', key: 'modelo', width: 30 },
@@ -18548,13 +18533,7 @@ window.exportHojaRutaExcel = async function() {
             { header: 'TOTAL UNIDADES', key: 'total', width: 18 }
         ];
 
-        sheet2.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
-        sheet2.getRow(1).fill = {
-            type: 'pattern',
-            pattern: 'solid',
-            fgColor: { argb: 'FFFF6700' } // Xiaomi Orange
-        };
-        sheet2.getRow(1).alignment = { vertical: 'middle', horizontal: 'center' };
+        window._styleExcelHeaderRow(sheet2, 'FFFF6700', 'FFFFFFFF');
 
         // Calcular cantidades de cada modelo por cluster
         uniqueProductKeys.forEach(key => {
@@ -18591,15 +18570,7 @@ window.exportHojaRutaExcel = async function() {
 
         // Descarga
         const buffer = await workbook.xlsx.writeBuffer();
-        const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `Hoja_de_Ruta_Campana_XIAOMI_${new Date().toISOString().slice(0, 10)}.xlsx`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
+        window._downloadExcelBuffer(buffer, `Hoja_de_Ruta_Campana_XIAOMI_${new Date().toISOString().slice(0, 10)}.xlsx`);
 
         window.showToast("¡Hoja de Ruta descargada con éxito en formato Excel!", "success");
 
