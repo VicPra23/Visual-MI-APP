@@ -3,7 +3,7 @@
  */
 
 const APP_CONFIG = {
-    scriptUrl: 'https://script.google.com/macros/s/AKfycbxvNZ9fsJjrrogaXi5n1CAl4GyKgJXTc374nUVDUfnS-7qDk8UQocDTq-eN6S2rT0i14Q/exec',
+    scriptUrl: 'https://script.google.com/macros/s/AKfycbxRwQtK2Q0Nu_RkTwdxK01J74bWvSRQ_HGO-yBTEOe7qzROZ49t-OSAI0_cNFlpNSKykA/exec',
     currentUser: null,
     currentReport: {
         category: '',
@@ -8310,13 +8310,33 @@ function getStoreImeiDevices(storeOrName) {
         return APP_CONFIG.imeiDatabase[keyMatch];
     }
 
-    // 3. Coincidencia por código RMS válido si viene disponible
+    // 3. Coincidencia por código RMS válido si viene disponible (incluyendo cuando storeOrName es string)
     const storeObj = typeof storeOrName === 'object' ? storeOrName : null;
-    const rms = (storeObj?.rms || storeObj?.codigo_tienda || storeObj?.StoreCode || '').trim().toUpperCase();
-    if (isValidStoreRms(rms) && window.REAL_STORES_DATA && window.REAL_STORES_DATA.stores) {
-        const matchedMasters = window.REAL_STORES_DATA.stores.filter(s => String(s.rms || '').trim().toUpperCase() === rms);
-        if (matchedMasters.length === 1 && APP_CONFIG.imeiDatabase[matchedMasters[0].nombre]) {
-            return APP_CONFIG.imeiDatabase[matchedMasters[0].nombre];
+    let rms = (storeObj?.rms || storeObj?.codigo_tienda || storeObj?.StoreCode || '').trim().toUpperCase();
+    const allStores = (typeof getAllStoresList === 'function' ? getAllStoresList() : null) ||
+                      (window.REAL_STORES_DATA && Array.isArray(window.REAL_STORES_DATA.stores) ? window.REAL_STORES_DATA.stores : []);
+    if (!isValidStoreRms(rms) && allStores.length > 0) {
+        const matchedMaster = allStores.find(s => normalizeString(s.nombre || s.tienda || '') === norm);
+        if (matchedMaster) {
+            rms = String(matchedMaster.rms || matchedMaster.StoreCode || '').trim().toUpperCase();
+        }
+    }
+    if (isValidStoreRms(rms)) {
+        const matchedMasters = allStores.filter(s =>
+            String(s.rms || s.StoreCode || '').trim().toUpperCase() === rms &&
+            normalizeString(s.nombre || s.tienda || '') !== 'eci ptor.sorolla'
+        );
+        const uniqMasterNames = [...new Set(matchedMasters.map(s => String(s.nombre || s.tienda || '').trim()).filter(Boolean))];
+        if (uniqMasterNames.length === 1) {
+            const canonName = uniqMasterNames[0];
+            if (APP_CONFIG.imeiDatabase[canonName] && APP_CONFIG.imeiDatabase[canonName].length > 0) {
+                return APP_CONFIG.imeiDatabase[canonName];
+            }
+            const byRmsKey = Object.keys(APP_CONFIG.imeiDatabase).find(k => {
+                const arr = APP_CONFIG.imeiDatabase[k];
+                return Array.isArray(arr) && arr.length > 0 && String(arr[0].rms || '').trim().toUpperCase() === rms;
+            });
+            if (byRmsKey) return APP_CONFIG.imeiDatabase[byRmsKey];
         }
     }
 
@@ -16988,8 +17008,24 @@ window.rebuildImeiDbFromSheetRecords = function(records, storeMesas) {
 
     // Mapa canónico de nombres y usuarios asignados (prioridad hoja viva Tiendas > maestro > estado previo)
     const canonStoreMap = {};
+    const canonStoreByRms = {};
+    const rmsNormTracker = {};
+    const ambiguousRms = {};
     const storeUserMap = {};
     const liveStoreUserMap = {};
+    const registerRmsCandidate = (rawRms, cleanName, norm) => {
+        const rmsU = String(rawRms || '').trim().toUpperCase();
+        if (!rmsU || norm === 'eci ptor.sorolla') return;
+        const validRms = typeof isValidStoreRms === 'function' ? isValidStoreRms(rmsU) : rmsU.length >= 3;
+        if (!validRms) return;
+        if (rmsNormTracker[rmsU] && rmsNormTracker[rmsU] !== norm) {
+            ambiguousRms[rmsU] = true;
+            delete canonStoreByRms[rmsU];
+        } else if (!ambiguousRms[rmsU]) {
+            rmsNormTracker[rmsU] = norm;
+            canonStoreByRms[rmsU] = cleanName;
+        }
+    };
     const masterStores = (window.REAL_STORES_DATA && Array.isArray(window.REAL_STORES_DATA.stores))
         ? window.REAL_STORES_DATA.stores
         : [];
@@ -16999,6 +17035,7 @@ window.rebuildImeiDbFromSheetRecords = function(records, storeMesas) {
         const norm = normalizeString(cleanName);
         if (norm) {
             canonStoreMap[norm] = cleanName;
+            registerRmsCandidate(s.rms || s.StoreCode, cleanName, norm);
             if (s.usuario || s.gpv) {
                 storeUserMap[norm] = String(s.usuario || s.gpv).trim();
             }
@@ -17014,6 +17051,7 @@ window.rebuildImeiDbFromSheetRecords = function(records, storeMesas) {
         const norm = normalizeString(cleanName);
         if (norm) {
             canonStoreMap[norm] = cleanName;
+            registerRmsCandidate(s.rms || s.StoreCode, cleanName, norm);
             if (s.usuario !== undefined || s.gpv !== undefined || s.owner !== undefined) {
                 liveStoreUserMap[norm] = String(s.usuario !== undefined ? s.usuario : (s.gpv !== undefined ? s.gpv : (s.owner || ''))).trim();
             }
@@ -17060,7 +17098,12 @@ window.rebuildImeiDbFromSheetRecords = function(records, storeMesas) {
         const rawTienda = String(rec && rec.tienda ? rec.tienda : '').trim();
         if (!rawTienda) return;
         const normStore = normalizeString(rawTienda);
-        const storeKey = canonStoreMap[normStore] || rawTienda;
+        const recRms = String(rec && rec.rms ? rec.rms : '').trim().toUpperCase();
+        const validRecRms = typeof isValidStoreRms === 'function' ? isValidStoreRms(recRms) : recRms.length >= 3;
+        const storeKey = canonStoreMap[normStore] ||
+            (validRecRms && !ambiguousRms[recRms] && canonStoreByRms[recRms]) ||
+            rawTienda;
+        const resolvedNorm = normalizeString(storeKey);
         if (normStore && !canonStoreMap[normStore]) canonStoreMap[normStore] = storeKey;
 
         const rawMesa = String(rec.mesa || 'Mesa 1').trim().replace(/\s+/g, ' ');
@@ -17076,10 +17119,10 @@ window.rebuildImeiDbFromSheetRecords = function(records, storeMesas) {
             String(rec.estado || '').toLowerCase().includes('dummy') ||
             String(rec.modelo || '').toLowerCase().includes('dummy')
         );
-        const liveUser = liveStoreUserMap[normStore];
+        const liveUser = liveStoreUserMap[resolvedNorm] !== undefined ? liveStoreUserMap[resolvedNorm] : liveStoreUserMap[normStore];
         const resolvedUser = (liveUser !== undefined)
             ? liveUser
-            : (String(rec.usuario || '').trim() || storeUserMap[normStore] || '');
+            : (String(rec.usuario || '').trim() || storeUserMap[resolvedNorm] || storeUserMap[normStore] || '');
         const cleanModelo = String(rec.modelo || '').trim();
         const cleanImei = isDummy ? '' : String(rec.imei || '').trim();
         const mesaCountFromMap = storeMesas ? (Number(storeMesas[rec.tienda]) || Number(storeMesas[storeKey]) || 0) : 0;
@@ -17118,12 +17161,13 @@ window.rebuildImeiDbFromSheetRecords = function(records, storeMesas) {
 
         let prevEntry = null;
         if (devObj.excelRow) {
-            const rowEntry = prevByExcelRow.get(`${normStore}||${Number(devObj.excelRow)}`);
+            const rowEntry = prevByExcelRow.get(`${resolvedNorm}||${Number(devObj.excelRow)}`) || prevByExcelRow.get(`${normStore}||${Number(devObj.excelRow)}`);
             if (rowEntry && !rowEntry.matched) prevEntry = rowEntry;
         }
         if (!prevEntry) {
-            const slotKey = `${normStore}||${mesaLabel.toLowerCase().trim()}||${pos}`;
-            const slotBucket = prevBySlot.get(slotKey);
+            const slotKey = `${resolvedNorm}||${mesaLabel.toLowerCase().trim()}||${pos}`;
+            const slotKeyAlt = `${normStore}||${mesaLabel.toLowerCase().trim()}||${pos}`;
+            const slotBucket = prevBySlot.get(slotKey) || prevBySlot.get(slotKeyAlt);
             if (slotBucket) {
                 prevEntry = slotBucket.find(e => !e.matched) || null;
             }

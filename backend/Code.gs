@@ -3300,7 +3300,7 @@ function handleGetFeishuImeis(ss, session) {
           }
         }
 
-        const resolvedStoreName = byNameStore ? byNameStore.nombre : (storeName || (liveStore ? liveStore.nombre : ''));
+        const resolvedStoreName = (liveStore && liveStore.nombre) ? liveStore.nombre : storeName;
         const resolvedRms = (liveStore && liveStore.rms) || row[1] || '';
         if (!isAdmin && !isStoreAllowedForUser(allowedMap, resolvedStoreName, resolvedRms)) {
           continue;
