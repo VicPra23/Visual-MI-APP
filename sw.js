@@ -1,16 +1,16 @@
-const CACHE_NAME = 'xiaomi-visual-app-v257';
+const CACHE_NAME = 'xiaomi-visual-app-v258';
 const urlsToCache = [
     './img/posm/toptable_alcampo_crf_note15.png',
     './img/posm/lightbox_alcampo_crf_note15.png',
     './img/posm/cabecera_crf_premium_note15.png',
   './index.html',
-  './main_v130.js?v=257',
-  './style_v128.css?v=257',
+  './main_v130.js?v=258',
+  './style_v128.css?v=258',
   './devices.json',
   './manifest.json',
-  './logo.png?v=257',
+  './logo.png?v=258',
   './logo.png',
-  './favicon.ico?v=257',
+  './favicon.ico?v=258',
   './img/posm/destacador_x18_pro_series.jpg',
   './img/posm/toptable_xiaomi_18_pro.png',
   './img/posm/toptable_redmi_note_17.png',

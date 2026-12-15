@@ -68,7 +68,7 @@ window.ensureStoresImeiDataLoaded = function() {
             return;
         }
         const script = document.createElement('script');
-        script.src = 'stores_imei_real.js?v=257';
+        script.src = 'stores_imei_real.js?v=258';
         script.async = true;
         script.onload = () => resolve(window.REAL_STORES_DATA || null);
         script.onerror = (err) => {
@@ -13607,7 +13607,8 @@ window.renderRetailSlot = function({
     promoTag = null,
     energyRating = null,
     acrylicStand = null,
-    imei = ''
+    imei = '',
+    showBack = false
 }) {
     const safeModel = String(model || '').replace(/'/g, "\\'");
     let deviceHtml = '';
@@ -13693,7 +13694,7 @@ window.renderRetailSlot = function({
             : `<div class="camera-bump-rect"><div class="camera-lens-dot"></div><div class="camera-lens-dot"></div></div>`;
 
         deviceHtml = `
-            <div class="phone-3d-box">
+            <div class="phone-3d-box${showBack ? ' phone-3d-rear-view' : ''}">
                 <div class="phone-face-front ${realImg ? 'has-real-skin' : ''}">
                     ${realImg ? `<img src="${realImg.front}" class="device-real-skin" alt="${model} frontal">` : `
                         <div class="screen-gradient">
@@ -15564,11 +15565,11 @@ window.renderVisualTableMockup = function(clusterId) {
         const sideFrontC1 = `
             ${window.renderRetailTray('Bloque 1 · Xiaomi 18 Pro Max (LDU + Dummy)', `
                 ${window.renderRetailSlot({ model: 'Xiaomi 18 Pro Max', badgeColor: 'orange', typeBadge: 'Hero LDU', deviceType: 'phone', color: 'gold', specs: 'Xiaomi 18 Pro Max · LDU con peana', isHero: true })}
-                ${window.renderRetailSlot({ model: 'Dummy Xiaomi 18 Pro Max', badgeColor: 'green', typeBadge: 'Dummy', deviceType: 'phone', color: 'gold', specs: 'Dummy Xiaomi 18 Pro Max (En peana)', isHero: true })}
+                ${window.renderRetailSlot({ model: 'Dummy Xiaomi 18 Pro Max', badgeColor: 'green', typeBadge: 'Dummy · Trasera', deviceType: 'phone', color: 'gold', specs: 'Dummy Xiaomi 18 Pro Max (Invertido · Pantalla trasera)', isHero: true, showBack: true })}
             `)}
             ${window.renderRetailTray('Bloque 2 · Xiaomi 18 Pro (LDU + Dummy)', `
                 ${window.renderRetailSlot({ model: 'Xiaomi 18 Pro', badgeColor: 'orange', typeBadge: 'Hero LDU', deviceType: 'phone', color: 'gold', specs: 'Xiaomi 18 Pro · LDU con peana', isHero: true })}
-                ${window.renderRetailSlot({ model: 'Dummy Xiaomi 18 Pro', badgeColor: 'green', typeBadge: 'Dummy', deviceType: 'phone', color: 'gold', specs: 'Dummy Xiaomi 18 Pro (En peana)', isHero: true })}
+                ${window.renderRetailSlot({ model: 'Dummy Xiaomi 18 Pro', badgeColor: 'green', typeBadge: 'Dummy · Trasera', deviceType: 'phone', color: 'gold', specs: 'Dummy Xiaomi 18 Pro (Invertido · Pantalla trasera)', isHero: true, showBack: true })}
             `)}
             ${window.renderRetailTray('Clip · Sel.', `
                 ${window.renderRetailSlot({ model: 'Xiaomi Clip', badgeColor: 'orange', typeBadge: 'Nuevo', deviceType: 'buds', color: 'gold', specs: 'Xiaomi Clip (Nuevo · Solo tiendas seleccionadas: 57 ECI / 51 MM)' })}
@@ -15636,11 +15637,11 @@ window.renderVisualTableMockup = function(clusterId) {
         const sideFrontC2M1 = `
             ${window.renderRetailTray('Bloque 1 · Xiaomi 18 Pro Max (LDU + Dummy)', `
                 ${window.renderRetailSlot({ model: 'Xiaomi 18 Pro Max', badgeColor: 'orange', typeBadge: 'Hero LDU', deviceType: 'phone', color: 'gold', specs: 'Xiaomi 18 Pro Max · LDU con peana', isHero: true })}
-                ${window.renderRetailSlot({ model: 'Dummy Xiaomi 18 Pro Max', badgeColor: 'green', typeBadge: 'Dummy', deviceType: 'phone', color: 'gold', specs: 'Dummy Xiaomi 18 Pro Max', isHero: true })}
+                ${window.renderRetailSlot({ model: 'Dummy Xiaomi 18 Pro Max', badgeColor: 'green', typeBadge: 'Dummy · Trasera', deviceType: 'phone', color: 'gold', specs: 'Dummy Xiaomi 18 Pro Max (Invertido · Pantalla trasera)', isHero: true, showBack: true })}
             `)}
             ${window.renderRetailTray('Bloque 2 · Xiaomi 18 Pro (LDU + Dummy)', `
                 ${window.renderRetailSlot({ model: 'Xiaomi 18 Pro', badgeColor: 'orange', typeBadge: 'Hero LDU', deviceType: 'phone', color: 'gold', specs: 'Xiaomi 18 Pro · LDU con peana', isHero: true })}
-                ${window.renderRetailSlot({ model: 'Dummy Xiaomi 18 Pro', badgeColor: 'green', typeBadge: 'Dummy', deviceType: 'phone', color: 'gold', specs: 'Dummy Xiaomi 18 Pro', isHero: true })}
+                ${window.renderRetailSlot({ model: 'Dummy Xiaomi 18 Pro', badgeColor: 'green', typeBadge: 'Dummy · Trasera', deviceType: 'phone', color: 'gold', specs: 'Dummy Xiaomi 18 Pro (Invertido · Pantalla trasera)', isHero: true, showBack: true })}
             `)}
             ${window.renderRetailTray('Clip · Sel.', `
                 ${window.renderRetailSlot({ model: 'Xiaomi Clip', badgeColor: 'orange', typeBadge: 'Nuevo', deviceType: 'buds', color: 'gold', specs: 'Xiaomi Clip (Nuevo · Solo tiendas seleccionadas: 57 ECI / 51 MM)' })}
@@ -15803,11 +15804,11 @@ window.renderVisualTableMockup = function(clusterId) {
         const sideFrontC3M1 = `
             ${window.renderRetailTray('Bloque 1 · Xiaomi 18 Pro Max (LDU + Dummy)', `
                 ${window.renderRetailSlot({ model: 'Xiaomi 18 Pro Max', badgeColor: 'orange', typeBadge: 'Hero LDU', deviceType: 'phone', color: 'gold', specs: 'Xiaomi 18 Pro Max · LDU con peana', isHero: true })}
-                ${window.renderRetailSlot({ model: 'Dummy Xiaomi 18 Pro Max', badgeColor: 'green', typeBadge: 'Dummy', deviceType: 'phone', color: 'gold', specs: 'Dummy Xiaomi 18 Pro Max', isHero: true })}
+                ${window.renderRetailSlot({ model: 'Dummy Xiaomi 18 Pro Max', badgeColor: 'green', typeBadge: 'Dummy · Trasera', deviceType: 'phone', color: 'gold', specs: 'Dummy Xiaomi 18 Pro Max (Invertido · Pantalla trasera)', isHero: true, showBack: true })}
             `)}
             ${window.renderRetailTray('Bloque 2 · Xiaomi 18 Pro (LDU + Dummy)', `
                 ${window.renderRetailSlot({ model: 'Xiaomi 18 Pro', badgeColor: 'orange', typeBadge: 'Hero LDU', deviceType: 'phone', color: 'gold', specs: 'Xiaomi 18 Pro · LDU con peana', isHero: true })}
-                ${window.renderRetailSlot({ model: 'Dummy Xiaomi 18 Pro', badgeColor: 'green', typeBadge: 'Dummy', deviceType: 'phone', color: 'gold', specs: 'Dummy Xiaomi 18 Pro', isHero: true })}
+                ${window.renderRetailSlot({ model: 'Dummy Xiaomi 18 Pro', badgeColor: 'green', typeBadge: 'Dummy · Trasera', deviceType: 'phone', color: 'gold', specs: 'Dummy Xiaomi 18 Pro (Invertido · Pantalla trasera)', isHero: true, showBack: true })}
             `)}
             ${window.renderRetailTray('Clip · Sel.', `
                 ${window.renderRetailSlot({ model: 'Xiaomi Clip', badgeColor: 'orange', typeBadge: 'Nuevo', deviceType: 'buds', color: 'gold', specs: 'Xiaomi Clip (Nuevo · Display 4.5 KSP · Solo tiendas seleccionadas)' })}
@@ -16026,11 +16027,11 @@ window.renderVisualTableMockup = function(clusterId) {
         const adejeFront = `
             ${window.renderRetailTray('Bloque 1 · X18 Pro Max (LDU + Dummy)', `
                 ${window.renderRetailSlot({ model: 'Xiaomi 18 Pro Max', badgeColor: 'orange', typeBadge: 'Hero LDU', deviceType: 'phone', color: 'gold', specs: 'Xiaomi 18 Pro Max', isHero: true })}
-                ${window.renderRetailSlot({ model: 'Dummy Xiaomi 18 Pro Max', badgeColor: 'green', typeBadge: 'Dummy', deviceType: 'phone', color: 'gold', specs: 'Dummy Xiaomi 18 Pro Max', isHero: true })}
+                ${window.renderRetailSlot({ model: 'Dummy Xiaomi 18 Pro Max', badgeColor: 'green', typeBadge: 'Dummy · Trasera', deviceType: 'phone', color: 'gold', specs: 'Dummy Xiaomi 18 Pro Max (Invertido · Pantalla trasera)', isHero: true, showBack: true })}
             `)}
             ${window.renderRetailTray('Bloque 2 · X18 Pro (LDU + Dummy)', `
                 ${window.renderRetailSlot({ model: 'Xiaomi 18 Pro', badgeColor: 'orange', typeBadge: 'Hero LDU', deviceType: 'phone', color: 'gold', specs: 'Xiaomi 18 Pro', isHero: true })}
-                ${window.renderRetailSlot({ model: 'Dummy Xiaomi 18 Pro', badgeColor: 'green', typeBadge: 'Dummy', deviceType: 'phone', color: 'gold', specs: 'Dummy Xiaomi 18 Pro', isHero: true })}
+                ${window.renderRetailSlot({ model: 'Dummy Xiaomi 18 Pro', badgeColor: 'green', typeBadge: 'Dummy · Trasera', deviceType: 'phone', color: 'gold', specs: 'Dummy Xiaomi 18 Pro (Invertido · Pantalla trasera)', isHero: true, showBack: true })}
             `)}
             ${window.renderRetailTray('Clip · Sel.', `
                 ${window.renderRetailSlot({ model: 'Xiaomi Clip', badgeColor: 'orange', typeBadge: 'Nuevo', deviceType: 'buds', color: 'gold', specs: 'Xiaomi Clip' })}
@@ -16067,11 +16068,11 @@ window.renderVisualTableMockup = function(clusterId) {
         const castM1Front = `
             ${window.renderRetailTray('Bloque 1 · X18 Pro Max (LDU + Dummy)', `
                 ${window.renderRetailSlot({ model: 'Xiaomi 18 Pro Max', badgeColor: 'orange', typeBadge: 'Hero LDU', deviceType: 'phone', color: 'gold', specs: 'Xiaomi 18 Pro Max', isHero: true })}
-                ${window.renderRetailSlot({ model: 'Dummy Xiaomi 18 Pro Max', badgeColor: 'green', typeBadge: 'Dummy', deviceType: 'phone', color: 'gold', specs: 'Dummy Xiaomi 18 Pro Max', isHero: true })}
+                ${window.renderRetailSlot({ model: 'Dummy Xiaomi 18 Pro Max', badgeColor: 'green', typeBadge: 'Dummy · Trasera', deviceType: 'phone', color: 'gold', specs: 'Dummy Xiaomi 18 Pro Max (Invertido · Pantalla trasera)', isHero: true, showBack: true })}
             `)}
             ${window.renderRetailTray('Bloque 2 · X18 Pro (LDU + Dummy)', `
                 ${window.renderRetailSlot({ model: 'Xiaomi 18 Pro', badgeColor: 'orange', typeBadge: 'Hero LDU', deviceType: 'phone', color: 'gold', specs: 'Xiaomi 18 Pro', isHero: true })}
-                ${window.renderRetailSlot({ model: 'Dummy Xiaomi 18 Pro', badgeColor: 'green', typeBadge: 'Dummy', deviceType: 'phone', color: 'gold', specs: 'Dummy Xiaomi 18 Pro', isHero: true })}
+                ${window.renderRetailSlot({ model: 'Dummy Xiaomi 18 Pro', badgeColor: 'green', typeBadge: 'Dummy · Trasera', deviceType: 'phone', color: 'gold', specs: 'Dummy Xiaomi 18 Pro (Invertido · Pantalla trasera)', isHero: true, showBack: true })}
             `)}
             ${window.renderRetailTray('Clip · Sel.', `
                 ${window.renderRetailSlot({ model: 'Xiaomi Clip', badgeColor: 'orange', typeBadge: 'Nuevo', deviceType: 'buds', color: 'gold', specs: 'Xiaomi Clip (Nuevo · Tiendas seleccionadas)' })}
@@ -16186,11 +16187,11 @@ window.renderVisualTableMockup = function(clusterId) {
         const ssrrM1Front = `
             ${window.renderRetailTray('Bloque 1 · X18 Pro Max (LDU + Dummy)', `
                 ${window.renderRetailSlot({ model: 'Xiaomi 18 Pro Max', badgeColor: 'orange', typeBadge: 'Hero LDU', deviceType: 'phone', color: 'gold', specs: 'Xiaomi 18 Pro Max', isHero: true })}
-                ${window.renderRetailSlot({ model: 'Dummy Xiaomi 18 Pro Max', badgeColor: 'green', typeBadge: 'Dummy', deviceType: 'phone', color: 'gold', specs: 'Dummy Xiaomi 18 Pro Max', isHero: true })}
+                ${window.renderRetailSlot({ model: 'Dummy Xiaomi 18 Pro Max', badgeColor: 'green', typeBadge: 'Dummy · Trasera', deviceType: 'phone', color: 'gold', specs: 'Dummy Xiaomi 18 Pro Max (Invertido · Pantalla trasera)', isHero: true, showBack: true })}
             `)}
             ${window.renderRetailTray('Bloque 2 · X18 Pro (LDU + Dummy)', `
                 ${window.renderRetailSlot({ model: 'Xiaomi 18 Pro', badgeColor: 'orange', typeBadge: 'Hero LDU', deviceType: 'phone', color: 'gold', specs: 'Xiaomi 18 Pro', isHero: true })}
-                ${window.renderRetailSlot({ model: 'Dummy Xiaomi 18 Pro', badgeColor: 'green', typeBadge: 'Dummy', deviceType: 'phone', color: 'gold', specs: 'Dummy Xiaomi 18 Pro', isHero: true })}
+                ${window.renderRetailSlot({ model: 'Dummy Xiaomi 18 Pro', badgeColor: 'green', typeBadge: 'Dummy · Trasera', deviceType: 'phone', color: 'gold', specs: 'Dummy Xiaomi 18 Pro (Invertido · Pantalla trasera)', isHero: true, showBack: true })}
             `)}
             ${window.renderRetailTray('Bloque 3 · Xiaomi 17T Pro + Watch S5 41mm', `
                 ${window.renderRetailSlot({ model: 'Xiaomi 17T Pro', badgeColor: 'orange', typeBadge: 'LDU', deviceType: 'phone', color: 'blue', specs: 'Xiaomi 17T Pro Blue' })}

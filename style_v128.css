@@ -5201,6 +5201,9 @@ textarea {
     transform: rotateX(-78deg);
     margin-bottom: 2px;
 }
+.phone-3d-box.phone-3d-rear-view {
+    transform: rotateX(-78deg) rotateY(180deg);
+}
 .phone-3d-horizontal {
     width: 74px;
     height: 38px;
