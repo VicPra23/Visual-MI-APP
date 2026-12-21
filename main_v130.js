@@ -3,7 +3,7 @@
  */
 
 const APP_CONFIG = {
-    scriptUrl: 'https://script.google.com/macros/s/AKfycbxJnM_83NV86zVtgBIes33nNcyPAYSeXAgrc7zOCdyO2IzuLoel1KNpcz3cCMrYiyCOvA/exec',
+    scriptUrl: 'https://script.google.com/macros/s/AKfycbxOAnmMu9mKvwotqU8D99uFZ3h_4_8bCece5UexRNaXt5YbPqmj2rFth768hKWA0fbSqQ/exec',
     currentUser: null,
     currentReport: {
         category: '',
@@ -1000,7 +1000,7 @@ window.renderTiendasGrid = function() {
             (String(t.cuenta || '').toUpperCase().includes('ECI') || String(t.cuenta || '').toUpperCase().includes('CORTE') || normStoreCheck.startsWith('eci')) && (
                 normStoreCheck.includes('cataluna') || normStoreCheck.includes('goya') || normStoreCheck.includes('castellana') ||
                 normStoreCheck.includes('diagonal') || normStoreCheck.includes('murcia') || normStoreCheck.includes('nuevo centro') ||
-                normStoreCheck.includes('nervion') || normStoreCheck.includes('aznalfarache') || normStoreCheck.includes('francia') ||
+                normStoreCheck.includes('nervion') || normStoreCheck.includes('aznalfarache') || normStoreCheck.includes('san juan') || normStoreCheck.includes('francia') ||
                 normStoreCheck.includes('sanchinarro') || normStoreCheck.includes('alcala') || normStoreCheck.includes('naciones') ||
                 normStoreCheck.includes('valderas') || normStoreCheck.includes('pozuelo') || normStoreCheck.includes('marbella') ||
                 normStoreCheck.includes('bercial') || normStoreCheck.includes('cadiz')
@@ -9561,7 +9561,10 @@ window.getFurnitureGroupInfo = function(rawMesa) {
     if (lower.includes('escalerilla')) {
         return { groupKey: 'Escalerilla ECI', unitKey: 'escalerilla:1', kind: 'escalerilla', sortKey: [4, 0] };
     }
-    return { groupKey: clean, unitKey: `other:${lower}`, kind: 'other', sortKey: [5, 0] };
+    if (lower.includes('cabecera')) {
+        return { groupKey: 'Cabecera ECI', unitKey: 'cabecera:1', kind: 'cabecera', sortKey: [5, 0] };
+    }
+    return { groupKey: clean, unitKey: `other:${lower}`, kind: 'other', sortKey: [6, 0] };
 };
 
 window.getFurnitureItemSortKey = function(dev) {
@@ -9580,7 +9583,7 @@ window.normalizeUnifiedFurniturePositions = function(devicesList) {
         }
         return 0;
     };
-    ['columna', 'wall', 'wearables', 'escalerilla'].forEach(targetKind => {
+    ['columna', 'wall', 'wearables', 'escalerilla', 'cabecera'].forEach(targetKind => {
         const items = devicesList.filter(d => d && window.getFurnitureGroupInfo(d.mesa).kind === targetKind);
         items.sort((a, b) => cmpKeys(window.getFurnitureItemSortKey(a), window.getFurnitureItemSortKey(b)));
         items.forEach((d, idx) => {
@@ -9749,11 +9752,13 @@ window.renderStoreImeis = function() {
                     ? `<i class="fas fa-stopwatch" style="color: #16a34a; font-size: 15px;"></i>`
                     : (groupKind === 'escalerilla'
                         ? `<i class="fas fa-layer-group" style="color: #d97706; font-size: 15px;"></i>`
-                        : `<span style="display:inline-block; width: 18px; height: 13px; border-top: 3px solid var(--mi-orange); border-left: 2px solid var(--mi-orange); border-right: 2px solid var(--mi-orange); border-radius: 2px 2px 0 0;"></span>`)));
+                        : (groupKind === 'cabecera'
+                            ? `<i class="fas fa-crown" style="color: #ea580c; font-size: 15px;"></i>`
+                            : `<span style="display:inline-block; width: 18px; height: 13px; border-top: 3px solid var(--mi-orange); border-left: 2px solid var(--mi-orange); border-right: 2px solid var(--mi-orange); border-radius: 2px 2px 0 0;"></span>`)))) ;
 
-        const headerAccentColor = groupKind === 'columna' ? '#0369a1' : (groupKind === 'wall' ? '#6d28d9' : (groupKind === 'wearables' ? '#15803d' : (groupKind === 'escalerilla' ? '#b45309' : '')));
+        const headerAccentColor = groupKind === 'columna' ? '#0369a1' : (groupKind === 'wall' ? '#6d28d9' : (groupKind === 'wearables' ? '#15803d' : (groupKind === 'escalerilla' ? '#b45309' : (groupKind === 'cabecera' ? '#c2410c' : ''))));
 
-        const headerSubtitle = (groupKind === 'columna' || groupKind === 'wall')
+        const headerSubtitle = (groupKind === 'columna' || groupKind === 'wall' || groupKind === 'cabecera')
             ? `(${devicesInMesa.length} terminales · izq. a der.)`
             : (groupKind === 'wearables'
                 ? `(${devicesInMesa.length} terminales · orden zigzag)`
@@ -14063,7 +14068,7 @@ window.isStoreCabeceraEci = function(storeObjOrName) {
     return (
         norm.includes('cataluna') || norm.includes('goya') || norm.includes('castellana') ||
         norm.includes('diagonal') || norm.includes('murcia') || norm.includes('nuevo centro') ||
-        norm.includes('nervion') || norm.includes('aznalfarache') || norm.includes('francia') ||
+        norm.includes('nervion') || norm.includes('aznalfarache') || norm.includes('san juan') || norm.includes('francia') ||
         norm.includes('sanchinarro') || norm.includes('alcala') || norm.includes('naciones') ||
         norm.includes('valderas') || norm.includes('pozuelo') || norm.includes('marbella') ||
         norm.includes('bercial') || norm.includes('cadiz')
@@ -14415,8 +14420,8 @@ window.wrapRetailCabeceraEci3D = function(cabeceraId, title = '03. Cabecera ECI 
 
                         <!-- Dispositivos con Volumen 3D en Frontal (Disposición Oficial ECI) -->
                         <div class="cabecera-stage-3d">
-                            <!-- Posición 1-2: Dummies Xiaomi 18 Pro Max (Negro / Blanco) & Xiaomi 18 Pro (Azul) -->
-                            <div class="cabecera-item-pos cabecera-pos-1" onclick="window.open3DDeviceModal('Xiaomi 18 Pro Max', 'phone-theme-blue', 'Exposición 3 Colores', 'phone')" title="Pos 1-2: Dummies Xiaomi 18 Pro Max (Negro/Blanco) & Xiaomi 18 Pro (Azul) - Clic para ver 3D interactivo">
+                            <!-- Posición 1-2: LDU Xiaomi 18 Pro Max (Negro / Blanco) & Xiaomi 18 Pro (Azul) -->
+                            <div class="cabecera-item-pos cabecera-pos-1" onclick="window.open3DDeviceModal('Xiaomi 18 Pro Max', 'phone-theme-blue', 'Exposición 3 Colores', 'phone')" title="Pos 1-2: LDU Xiaomi 18 Pro Max (Negro/Blanco) & Xiaomi 18 Pro (Azul) - Clic para ver 3D interactivo">
                                 <div class="cabecera-pedestal-trio">
                                     <div class="phone-3d-trio trio-phone-blue">
                                         <img src="img/devices/xiaomi_18_pro_back.webp" class="trio-skin" alt="Xiaomi 18 Pro Blue">
