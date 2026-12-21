@@ -5912,29 +5912,42 @@ textarea {
     transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1);
     margin: 0 auto;
 }
+.retail-escalerilla-rig {
+    position: relative;
+    width: 920px;
+    height: 470px;
+    transform-style: preserve-3d;
+    transform: rotateX(-20deg) rotateY(0deg);
+    transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+    margin: 0 auto;
+}
+.retail-escalerilla-rig.esc-wide-7 {
+    width: 1080px;
+}
 
 .retail-wall-rig.no-transition,
 .retail-column-rig.no-transition,
 .retail-cabecera-rig.no-transition,
-.retail-lineal-rig.no-transition {
+.retail-lineal-rig.no-transition,
+.retail-escalerilla-rig.no-transition {
     transition: none !important;
 }
 
 /* Responsive Zoom para Rigs 3D */
 @media (max-width: 1100px) {
-    .retail-wall-rig, .retail-cabecera-rig, .retail-lineal-rig { zoom: 0.85; }
+    .retail-wall-rig, .retail-cabecera-rig, .retail-lineal-rig, .retail-escalerilla-rig { zoom: 0.85; }
     .retail-column-rig { zoom: 0.92; }
 }
 @media (max-width: 850px) {
-    .retail-wall-rig, .retail-cabecera-rig, .retail-lineal-rig { zoom: 0.68; }
+    .retail-wall-rig, .retail-cabecera-rig, .retail-lineal-rig, .retail-escalerilla-rig { zoom: 0.68; }
     .retail-column-rig { zoom: 0.78; }
 }
 @media (max-width: 600px) {
-    .retail-wall-rig, .retail-cabecera-rig, .retail-lineal-rig { zoom: 0.48; }
+    .retail-wall-rig, .retail-cabecera-rig, .retail-lineal-rig, .retail-escalerilla-rig { zoom: 0.48; }
     .retail-column-rig { zoom: 0.58; }
 }
 @media (max-width: 420px) {
-    .retail-wall-rig, .retail-cabecera-rig, .retail-lineal-rig { zoom: 0.38; }
+    .retail-wall-rig, .retail-cabecera-rig, .retail-lineal-rig, .retail-escalerilla-rig { zoom: 0.38; }
     .retail-column-rig { zoom: 0.46; }
 }
 
@@ -6387,6 +6400,132 @@ textarea {
     font-weight: 800;
     color: #1e293b;
     letter-spacing: 0.5px;
+}
+
+/* 5. ESTRUCTURA 3D ESCALERILLA SMARTPHONES ECI (3 Peldaños x N Caídas) */
+.escalerilla-backboard {
+    position: absolute;
+    width: calc(100% - 20px);
+    height: 360px;
+    left: 10px;
+    top: 10px;
+    transform: translateZ(-142px);
+    background: linear-gradient(180deg, #f8fafc 0%, #e2e8f0 100%);
+    border: 2px solid #cbd5e1;
+    border-radius: 14px;
+    box-shadow: 0 12px 30px rgba(15, 23, 42, 0.2);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+}
+.escalerilla-backboard-header {
+    height: 46px;
+    background: linear-gradient(90deg, #ff6700 0%, #ea580c 65%, #1e293b 100%);
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 20px;
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.8px;
+}
+.escalerilla-tier {
+    position: absolute;
+    width: calc(100% - 20px);
+    height: 112px;
+    left: 10px;
+    transform-style: preserve-3d;
+}
+.escalerilla-tier-1 {
+    top: 28px;
+    transform: translateZ(-85px);
+}
+.escalerilla-tier-2 {
+    top: 162px;
+    transform: translateZ(0px);
+}
+.escalerilla-tier-3 {
+    top: 296px;
+    transform: translateZ(85px);
+}
+.escalerilla-surface {
+    position: absolute;
+    inset: 0;
+    transform: rotateX(90deg);
+    background: linear-gradient(135deg, #ffffff 0%, #f8fafc 60%, #e2e8f0 100%);
+    border: 2px solid #ffffff;
+    border-radius: 12px;
+    box-shadow: inset 0 0 14px rgba(255, 255, 255, 0.9), 0 5px 15px rgba(0, 0, 0, 0.16);
+    display: grid;
+    grid-template-columns: repeat(var(--esc-cols, 4), 1fr);
+    align-items: center;
+    justify-items: center;
+    gap: 6px;
+    padding: 4px 12px;
+    transform-style: preserve-3d;
+}
+.escalerilla-riser {
+    position: absolute;
+    width: 100%;
+    height: 36px;
+    left: 0;
+    bottom: -18px;
+    transform: translateZ(56px);
+    background: linear-gradient(180deg, #ffffff 0%, #cbd5e1 55%, #94a3b8 100%);
+    border-top: 1px solid #fff;
+    border-radius: 0 0 8px 8px;
+    box-shadow: 0 6px 14px rgba(0, 0, 0, 0.25);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 16px;
+    font-size: 10.5px;
+    font-weight: 800;
+    color: #1e293b;
+    letter-spacing: 0.5px;
+}
+.retail-escalerilla-rig.esc-wide-7 .retail-slot-item {
+    transform: scale(0.84);
+}
+.escalerilla-grid-summary {
+    margin-top: 14px;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 12px 14px;
+    overflow-x: auto;
+}
+.escalerilla-grid-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11.5px;
+}
+.escalerilla-grid-table th,
+.escalerilla-grid-table td {
+    border: 1px solid #e2e8f0;
+    padding: 6px 8px;
+    text-align: center;
+    vertical-align: middle;
+}
+.escalerilla-grid-table th {
+    background: #f8fafc;
+    color: #334155;
+    font-weight: 800;
+    font-size: 11px;
+}
+.escalerilla-grid-table td.esc-row-label {
+    background: #fff7ed;
+    color: #9a3412;
+    font-weight: 800;
+    text-align: left;
+    white-space: nowrap;
+}
+.escalerilla-grid-table td.esc-new-cell {
+    background: #fef2f2;
+    color: #b91c1c;
+    font-weight: 800;
 }
 
 /* 3. ESTRUCTURA 3D CABECERA ECI OFICIAL (Replica Oficial Leica 3 Partes: Fondo, Figuras 3D, Texto Debajo) */
@@ -6985,6 +7124,132 @@ textarea {
     letter-spacing: 0.5px;
 }
 
+/* 5. ESTRUCTURA 3D ESCALERILLA SMARTPHONES ECI (3 Peldaños x N Caídas) */
+.escalerilla-backboard {
+    position: absolute;
+    width: calc(100% - 20px);
+    height: 360px;
+    left: 10px;
+    top: 10px;
+    transform: translateZ(-142px);
+    background: linear-gradient(180deg, #f8fafc 0%, #e2e8f0 100%);
+    border: 2px solid #cbd5e1;
+    border-radius: 14px;
+    box-shadow: 0 12px 30px rgba(15, 23, 42, 0.2);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+}
+.escalerilla-backboard-header {
+    height: 46px;
+    background: linear-gradient(90deg, #ff6700 0%, #ea580c 65%, #1e293b 100%);
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 20px;
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.8px;
+}
+.escalerilla-tier {
+    position: absolute;
+    width: calc(100% - 20px);
+    height: 112px;
+    left: 10px;
+    transform-style: preserve-3d;
+}
+.escalerilla-tier-1 {
+    top: 28px;
+    transform: translateZ(-85px);
+}
+.escalerilla-tier-2 {
+    top: 162px;
+    transform: translateZ(0px);
+}
+.escalerilla-tier-3 {
+    top: 296px;
+    transform: translateZ(85px);
+}
+.escalerilla-surface {
+    position: absolute;
+    inset: 0;
+    transform: rotateX(90deg);
+    background: linear-gradient(135deg, #ffffff 0%, #f8fafc 60%, #e2e8f0 100%);
+    border: 2px solid #ffffff;
+    border-radius: 12px;
+    box-shadow: inset 0 0 14px rgba(255, 255, 255, 0.9), 0 5px 15px rgba(0, 0, 0, 0.16);
+    display: grid;
+    grid-template-columns: repeat(var(--esc-cols, 4), 1fr);
+    align-items: center;
+    justify-items: center;
+    gap: 6px;
+    padding: 4px 12px;
+    transform-style: preserve-3d;
+}
+.escalerilla-riser {
+    position: absolute;
+    width: 100%;
+    height: 36px;
+    left: 0;
+    bottom: -18px;
+    transform: translateZ(56px);
+    background: linear-gradient(180deg, #ffffff 0%, #cbd5e1 55%, #94a3b8 100%);
+    border-top: 1px solid #fff;
+    border-radius: 0 0 8px 8px;
+    box-shadow: 0 6px 14px rgba(0, 0, 0, 0.25);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 16px;
+    font-size: 10.5px;
+    font-weight: 800;
+    color: #1e293b;
+    letter-spacing: 0.5px;
+}
+.retail-escalerilla-rig.esc-wide-7 .retail-slot-item {
+    transform: scale(0.84);
+}
+.escalerilla-grid-summary {
+    margin-top: 14px;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 12px 14px;
+    overflow-x: auto;
+}
+.escalerilla-grid-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11.5px;
+}
+.escalerilla-grid-table th,
+.escalerilla-grid-table td {
+    border: 1px solid #e2e8f0;
+    padding: 6px 8px;
+    text-align: center;
+    vertical-align: middle;
+}
+.escalerilla-grid-table th {
+    background: #f8fafc;
+    color: #334155;
+    font-weight: 800;
+    font-size: 11px;
+}
+.escalerilla-grid-table td.esc-row-label {
+    background: #fff7ed;
+    color: #9a3412;
+    font-weight: 800;
+    text-align: left;
+    white-space: nowrap;
+}
+.escalerilla-grid-table td.esc-new-cell {
+    background: #fef2f2;
+    color: #b91c1c;
+    font-weight: 800;
+}
+
 /* Grada Mononivel (ECI 6 Posiciones) */
 .lineal-ramp-single {
     position: absolute;
@@ -7028,6 +7293,132 @@ textarea {
     font-weight: 800;
     color: #1e293b;
     letter-spacing: 0.5px;
+}
+
+/* 5. ESTRUCTURA 3D ESCALERILLA SMARTPHONES ECI (3 Peldaños x N Caídas) */
+.escalerilla-backboard {
+    position: absolute;
+    width: calc(100% - 20px);
+    height: 360px;
+    left: 10px;
+    top: 10px;
+    transform: translateZ(-142px);
+    background: linear-gradient(180deg, #f8fafc 0%, #e2e8f0 100%);
+    border: 2px solid #cbd5e1;
+    border-radius: 14px;
+    box-shadow: 0 12px 30px rgba(15, 23, 42, 0.2);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+}
+.escalerilla-backboard-header {
+    height: 46px;
+    background: linear-gradient(90deg, #ff6700 0%, #ea580c 65%, #1e293b 100%);
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 20px;
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.8px;
+}
+.escalerilla-tier {
+    position: absolute;
+    width: calc(100% - 20px);
+    height: 112px;
+    left: 10px;
+    transform-style: preserve-3d;
+}
+.escalerilla-tier-1 {
+    top: 28px;
+    transform: translateZ(-85px);
+}
+.escalerilla-tier-2 {
+    top: 162px;
+    transform: translateZ(0px);
+}
+.escalerilla-tier-3 {
+    top: 296px;
+    transform: translateZ(85px);
+}
+.escalerilla-surface {
+    position: absolute;
+    inset: 0;
+    transform: rotateX(90deg);
+    background: linear-gradient(135deg, #ffffff 0%, #f8fafc 60%, #e2e8f0 100%);
+    border: 2px solid #ffffff;
+    border-radius: 12px;
+    box-shadow: inset 0 0 14px rgba(255, 255, 255, 0.9), 0 5px 15px rgba(0, 0, 0, 0.16);
+    display: grid;
+    grid-template-columns: repeat(var(--esc-cols, 4), 1fr);
+    align-items: center;
+    justify-items: center;
+    gap: 6px;
+    padding: 4px 12px;
+    transform-style: preserve-3d;
+}
+.escalerilla-riser {
+    position: absolute;
+    width: 100%;
+    height: 36px;
+    left: 0;
+    bottom: -18px;
+    transform: translateZ(56px);
+    background: linear-gradient(180deg, #ffffff 0%, #cbd5e1 55%, #94a3b8 100%);
+    border-top: 1px solid #fff;
+    border-radius: 0 0 8px 8px;
+    box-shadow: 0 6px 14px rgba(0, 0, 0, 0.25);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 16px;
+    font-size: 10.5px;
+    font-weight: 800;
+    color: #1e293b;
+    letter-spacing: 0.5px;
+}
+.retail-escalerilla-rig.esc-wide-7 .retail-slot-item {
+    transform: scale(0.84);
+}
+.escalerilla-grid-summary {
+    margin-top: 14px;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 12px 14px;
+    overflow-x: auto;
+}
+.escalerilla-grid-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11.5px;
+}
+.escalerilla-grid-table th,
+.escalerilla-grid-table td {
+    border: 1px solid #e2e8f0;
+    padding: 6px 8px;
+    text-align: center;
+    vertical-align: middle;
+}
+.escalerilla-grid-table th {
+    background: #f8fafc;
+    color: #334155;
+    font-weight: 800;
+    font-size: 11px;
+}
+.escalerilla-grid-table td.esc-row-label {
+    background: #fff7ed;
+    color: #9a3412;
+    font-weight: 800;
+    text-align: left;
+    white-space: nowrap;
+}
+.escalerilla-grid-table td.esc-new-cell {
+    background: #fef2f2;
+    color: #b91c1c;
+    font-weight: 800;
 }
 
 /* ================================================== */

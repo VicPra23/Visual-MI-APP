@@ -7,13 +7,13 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <title>Xiaomi VISUAL APP</title>
-    <link rel="icon" type="image/png" sizes="32x32" href="logo.png?v=263">
-    <link rel="icon" type="image/png" sizes="16x16" href="logo.png?v=263">
-    <link rel="shortcut icon" type="image/x-icon" href="favicon.ico?v=263">
-    <link rel="apple-touch-icon" sizes="180x180" href="logo.png?v=263">
+    <link rel="icon" type="image/png" sizes="32x32" href="logo.png?v=265">
+    <link rel="icon" type="image/png" sizes="16x16" href="logo.png?v=265">
+    <link rel="shortcut icon" type="image/x-icon" href="favicon.ico?v=265">
+    <link rel="apple-touch-icon" sizes="180x180" href="logo.png?v=265">
     <script>
     // AUTO-PURGA Y FORZADO DE ACTUALIZACIÓN DE CACHÉ
-    const CURRENT_VERSION = 'v263_gas_unify_rms';
+    const CURRENT_VERSION = 'v265_gas_escalerillas';
     window.APP_VERSION = CURRENT_VERSION;
 
     window.forceAppUpdate = async function(isAutomatic = true) {
@@ -108,7 +108,7 @@
         }
     })();
     </script>
-    <link rel="stylesheet" href="style_v128.css?v=263">
+    <link rel="stylesheet" href="style_v128.css?v=265">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@500;600;700;800&display=swap" rel="stylesheet">
@@ -152,7 +152,7 @@
 <body>
     <div id="login-container" class="view">
         <div class="login-card">
-            <img src="logo.png?v=263" alt="Xiaomi Logo" class="logo">
+            <img src="logo.png?v=265" alt="Xiaomi Logo" class="logo">
             <h1>Xiaomi VISUAL APP</h1>
             <p>Inicia sesión con tu cuenta Mi</p>
             <form id="login-form">
@@ -179,7 +179,7 @@
         <!-- Mobile Top Bar fixed at the top -->
         <header class="mobile-top-bar">
             <div class="mobile-logo-area" style="cursor: pointer;" onclick="document.querySelector('.sidebar-header').click()">
-                <img src="logo.png?v=263" alt="Logo">
+                <img src="logo.png?v=265" alt="Logo">
                 <span>Xiaomi VISUAL APP</span>
             </div>
             <div style="display: flex; align-items: center; gap: 8px;">
@@ -194,7 +194,7 @@
 
         <nav class="sidebar">
             <div class="sidebar-header" style="cursor: pointer;">
-                <img src="logo.png?v=263" alt="Logo">
+                <img src="logo.png?v=265" alt="Logo">
                 <span>Xiaomi VISUAL APP</span>
             </div>
             <div class="nav-tabs-container">
@@ -1431,6 +1431,7 @@
                                 <option value="wall_col">08. Wall y Columna | ECI y MM</option>
                                 <option value="especiales">09. Casos Especiales (MM Adeje 4.0, ECI Castellana, MM SSRR)</option>
                                 <option value="wearables">10. Lineal Wearables (MM 9/8/7/6 Pos. y ECI 6 Pos.)</option>
+                                <option value="escalerillas">10B. Escalerillas Smartphones ECI (3, 4, 5 y 7 Caídas)</option>
                                 <option value="cabecera_posm">01-03 & 11. Cabecera ECI (17 Tiendas), POSM y Devoluciones</option>
                                 <option value="hojaruta">📊 Planograma Transpuesto (Hoja de Ruta)</option>
                             </select>
@@ -1465,6 +1466,9 @@
                         </button>
                         <button type="button" class="cluster-tab-btn" id="tab-btn-wearables" onclick="window.switchClusterTab('wearables')" style="padding: 9px 14px; font-size: 13px; font-weight: 700; border: none; background: transparent; border-bottom: 3px solid transparent; color: #666; cursor: pointer; display: flex; align-items: center; gap: 6px; white-space: nowrap;">
                             <i class="far fa-clock"></i> Lineal Wearables
+                        </button>
+                        <button type="button" class="cluster-tab-btn" id="tab-btn-escalerillas" onclick="window.switchClusterTab('escalerillas')" style="padding: 9px 14px; font-size: 13px; font-weight: 700; border: none; background: transparent; border-bottom: 3px solid transparent; color: #666; cursor: pointer; display: flex; align-items: center; gap: 6px; white-space: nowrap;">
+                            <i class="fas fa-layer-group" style="color: #d97706;"></i> Escalerillas ECI <span style="background: #fef3c7; color: #b45309; padding: 2px 7px; border-radius: 20px; font-size: 10.5px;">72 Tiendas</span>
                         </button>
                         <button type="button" class="cluster-tab-btn" id="tab-btn-cabecera_posm" onclick="window.switchClusterTab('cabecera_posm')" style="padding: 9px 14px; font-size: 13px; font-weight: 700; border: none; background: transparent; border-bottom: 3px solid transparent; color: #666; cursor: pointer; display: flex; align-items: center; gap: 6px; white-space: nowrap;">
                             <i class="fas fa-lightbulb"></i> Cabecera ECI & POSM
@@ -2077,6 +2081,7 @@
                             <option value="Columna">Columna</option>
                             <option value="Cabecera ECI">Cabecera ECI</option>
                             <option value="Lineal Wearables">Lineal Wearables</option>
+                            <option value="Escalerilla">Escalerilla ECI</option>
                         </select>
                     </div>
                     <div>
@@ -2364,6 +2369,6 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.3.0/exceljs.min.js" defer></script>
 
     <!-- Archivos principales de la aplicación (stores_imei_real.js se carga en diferido tras el login) -->
-    <script src="main_v130.js?v=263" defer></script>
+    <script src="main_v130.js?v=265" defer></script>
 </body>
 </html>

@@ -3,7 +3,7 @@
  */
 
 const APP_CONFIG = {
-    scriptUrl: 'https://script.google.com/macros/s/AKfycbxRwQtK2Q0Nu_RkTwdxK01J74bWvSRQ_HGO-yBTEOe7qzROZ49t-OSAI0_cNFlpNSKykA/exec',
+    scriptUrl: 'https://script.google.com/macros/s/AKfycbxJnM_83NV86zVtgBIes33nNcyPAYSeXAgrc7zOCdyO2IzuLoel1KNpcz3cCMrYiyCOvA/exec',
     currentUser: null,
     currentReport: {
         category: '',
@@ -357,6 +357,7 @@ function ensureAdminStoresHydrated() {
                 'Tipo de mesa': s['Tipo de mesa'] || '',
                 'Tamaño wall': s['Tamaño wall'] || '',
                 'Lineal Wearables': s['Lineal Wearables'] || '',
+                'Escalerilla': s['Escalerilla'] || '',
                 gpv: s.gpv || s.usuario || '',
                 usuario: s.usuario || s.gpv || '',
                 area: z,
@@ -394,6 +395,7 @@ function ensureAdminStoresHydrated() {
                 if (!t['Tipo de mesa'] && m['Tipo de mesa']) t['Tipo de mesa'] = m['Tipo de mesa'];
                 if (!t['Tamaño wall'] && m['Tamaño wall']) t['Tamaño wall'] = m['Tamaño wall'];
                 if (!t['Lineal Wearables'] && m['Lineal Wearables']) t['Lineal Wearables'] = m['Lineal Wearables'];
+                if (!t['Escalerilla'] && m['Escalerilla']) t['Escalerilla'] = m['Escalerilla'];
             }
 
             const z = window.getStoreAMZone(t);
@@ -913,7 +915,8 @@ window.getFilteredTiendasList = function() {
             return 0;
         };
         const lwVal = String(t['Lineal Wearables'] || '').trim();
-        if (getValNum('Mesa') === 0 && getValNum('Columna') === 0 && getValNum('Wall') === 0 && !lwVal) return false;
+        const escVal = String(t['Escalerilla'] || '').trim();
+        if (getValNum('Mesa') === 0 && getValNum('Columna') === 0 && getValNum('Wall') === 0 && !lwVal && !escVal) return false;
 
         return true;
     });
@@ -959,10 +962,11 @@ window.renderTiendasGrid = function() {
         const valLightboxWall = getVal('Lightbox Wall');
         const valTamanoWall = String(getStr('Tamaño wall') || '').trim();
         const valLinealWearables = String(getStr('Lineal Wearables') || '').trim();
+        const valEscalerilla = String(getStr('Escalerilla') || '').trim();
         const valUrl = getStr('Url Guia');
 
         // No mostrar la tienda si todas las métricas de mobiliario son 0
-        if (valMesa === 0 && valColumna === 0 && valWall === 0 && !valLinealWearables) {
+        if (valMesa === 0 && valColumna === 0 && valWall === 0 && !valLinealWearables && !valEscalerilla) {
             return;
         }
 
@@ -1080,8 +1084,23 @@ window.renderTiendasGrid = function() {
                 </div>
             `;
         }
+
+        if (valEscalerilla) {
+            const escCaidas = parseInt(valEscalerilla, 10) || 0;
+            html += `
+                <!-- Escalerilla ECI -->
+                <div style="display: flex; flex-direction: column; align-items: center; cursor: pointer; min-width: 45px;" onclick="const s = this.querySelector('.subcat-content'); s.style.display = s.style.display === 'none' ? 'block' : 'none';" title="Ver detalle Escalerilla ECI">
+                    <svg width="20" height="16" viewBox="0 0 20 16" fill="none" style="margin-top: 2px; color: #d97706;">
+                        <path d="M2 13H8V9H13V5H18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                    <span style="font-size: 0.8rem; font-weight: bold; margin-top: 4px; color: #d97706;">${escapeHtml(valEscalerilla)}</span>
+                    <span style="font-size: 0.65rem; color: #d97706; font-weight: 600;">Escalerilla</span>
+                    <div class="subcat-content" style="display: none; font-size: 0.7rem; color: #92400e; margin-top: 4px; text-align: center; background: #fffbeb; padding: 4px; border-radius: 4px; border: 1px solid #fde68a;">Escalerilla ECI<br><b>${escapeHtml(valEscalerilla)} caídas (${escCaidas * 3} uds)</b></div>
+                </div>
+            `;
+        }
         
-        if (valMesa > 0 || valColumna > 0 || valWall > 0 || valLinealWearables) {
+        if (valMesa > 0 || valColumna > 0 || valWall > 0 || valLinealWearables || valEscalerilla) {
             html += `
                 <!-- Url Guia -> Planograma Completo de la Tienda -->
                 <div style="display: flex; flex-direction: column; align-items: center; cursor: pointer; margin-left: auto;" onclick="event.stopPropagation(); window.navigateToPlanogramForStore(${valMesa}, '${safeTiendaNombre}')" title="Ver planograma 3D completo de esta tienda (Mesas, Wall, Columna o Caso Especial)">
@@ -8591,7 +8610,8 @@ function computeLiveTiendasFingerprint(tiendas) {
             const w = String(t.Wall !== undefined ? t.Wall : '').trim();
             const tw = String(t['Tamaño wall'] !== undefined ? t['Tamaño wall'] : '').trim();
             const lw = String(t['Lineal Wearables'] !== undefined ? t['Lineal Wearables'] : '').trim();
-            return `${n}|${c}|${r}|${u}|${a}|${m}|${col}|${w}|${tw}|${lw}`;
+            const esc = String(t['Escalerilla'] !== undefined ? t['Escalerilla'] : '').trim();
+            return `${n}|${c}|${r}|${u}|${a}|${m}|${col}|${w}|${tw}|${lw}|${esc}`;
         })
         .sort()
         .join(';;');
@@ -9538,7 +9558,10 @@ window.getFurnitureGroupInfo = function(rawMesa) {
     if (lower.startsWith('lineal') || lower.includes('wearable')) {
         return { groupKey: 'Lineal Wearables', unitKey: 'wearables:1', kind: 'wearables', sortKey: [3, 0] };
     }
-    return { groupKey: clean, unitKey: `other:${lower}`, kind: 'other', sortKey: [4, 0] };
+    if (lower.includes('escalerilla')) {
+        return { groupKey: 'Escalerilla ECI', unitKey: 'escalerilla:1', kind: 'escalerilla', sortKey: [4, 0] };
+    }
+    return { groupKey: clean, unitKey: `other:${lower}`, kind: 'other', sortKey: [5, 0] };
 };
 
 window.getFurnitureItemSortKey = function(dev) {
@@ -9557,7 +9580,7 @@ window.normalizeUnifiedFurniturePositions = function(devicesList) {
         }
         return 0;
     };
-    ['columna', 'wall', 'wearables'].forEach(targetKind => {
+    ['columna', 'wall', 'wearables', 'escalerilla'].forEach(targetKind => {
         const items = devicesList.filter(d => d && window.getFurnitureGroupInfo(d.mesa).kind === targetKind);
         items.sort((a, b) => cmpKeys(window.getFurnitureItemSortKey(a), window.getFurnitureItemSortKey(b)));
         items.forEach((d, idx) => {
@@ -9724,15 +9747,19 @@ window.renderStoreImeis = function() {
                 ? `<i class="fas fa-border-all" style="color: #7c3aed; font-size: 15px;"></i>`
                 : (groupKind === 'wearables'
                     ? `<i class="fas fa-stopwatch" style="color: #16a34a; font-size: 15px;"></i>`
-                    : `<span style="display:inline-block; width: 18px; height: 13px; border-top: 3px solid var(--mi-orange); border-left: 2px solid var(--mi-orange); border-right: 2px solid var(--mi-orange); border-radius: 2px 2px 0 0;"></span>`));
+                    : (groupKind === 'escalerilla'
+                        ? `<i class="fas fa-layer-group" style="color: #d97706; font-size: 15px;"></i>`
+                        : `<span style="display:inline-block; width: 18px; height: 13px; border-top: 3px solid var(--mi-orange); border-left: 2px solid var(--mi-orange); border-right: 2px solid var(--mi-orange); border-radius: 2px 2px 0 0;"></span>`)));
 
-        const headerAccentColor = groupKind === 'columna' ? '#0369a1' : (groupKind === 'wall' ? '#6d28d9' : (groupKind === 'wearables' ? '#15803d' : ''));
+        const headerAccentColor = groupKind === 'columna' ? '#0369a1' : (groupKind === 'wall' ? '#6d28d9' : (groupKind === 'wearables' ? '#15803d' : (groupKind === 'escalerilla' ? '#b45309' : '')));
 
         const headerSubtitle = (groupKind === 'columna' || groupKind === 'wall')
             ? `(${devicesInMesa.length} terminales · izq. a der.)`
             : (groupKind === 'wearables'
                 ? `(${devicesInMesa.length} terminales · orden zigzag)`
-                : `(${devicesInMesa.length} terminales)`);
+                : (groupKind === 'escalerilla'
+                    ? `(${devicesInMesa.length} terminales · ${Math.ceil(devicesInMesa.length / 3)} caídas · orden por caída)`
+                    : `(${devicesInMesa.length} terminales)`));
 
         let mesaHeaderHtml = `
             <div class="imei-table-header">
@@ -9855,9 +9882,13 @@ window.renderStoreImeis = function() {
                 </button>
             `;
 
+            const posIdxNum = (parseInt(dev.posicion, 10) || 1) - 1;
+            const escSubLabel = groupKind === 'escalerilla'
+                ? `<div style="font-size:10px;color:#b45309;font-weight:700;">C${Math.floor(posIdxNum / 3) + 1} · ${['Arriba', 'Medio', 'Abajo'][posIdxNum % 3]}</div>`
+                : '';
             rowsHtml += `
                 <div class="imei-grid-row" id="row-${escapeHtml(dev.id)}">
-                    <div class="imei-col-pos">Pos. ${escapeHtml(dev.posicion)}</div>
+                    <div class="imei-col-pos">Pos. ${escapeHtml(dev.posicion)}${escSubLabel}</div>
                     <div class="imei-col-tip">${tipTag}</div>
                     <div class="imei-col-model">
                         <strong class="imei-model-name">${escapeHtml(dev.modelo)}</strong>
@@ -14086,6 +14117,26 @@ window.getStoreWearableLinealInfo = function(storeObj) {
     };
 };
 
+window.getStoreEscalerillaInfo = function(storeObj) {
+    if (!storeObj || typeof storeObj !== 'object') return null;
+    const rawVal = storeObj['Escalerilla'] !== undefined
+        ? storeObj['Escalerilla']
+        : (storeObj.escalerilla !== undefined ? storeObj.escalerilla : '');
+    const rawStr = String(rawVal || '').trim();
+    if (!rawStr) return null;
+    const m = rawStr.match(/\d+/);
+    const caidas = m ? parseInt(m[0], 10) : 0;
+    if (!caidas || ![3, 4, 5, 7].includes(caidas)) return null;
+    return {
+        caidas,
+        filterKey: `esc${caidas}`,
+        escalerillaId: `esc-${caidas}`,
+        totalUnits: caidas * 3,
+        label: `ECI · ${caidas} Caídas (${caidas * 3} uds)`,
+        raw: rawStr
+    };
+};
+
 // ==================================================
 // MÓDULOS 3D VOLUMÉTRICOS: WALL, COLUMNA, CABECERA ECI & LINEAL WEARABLES
 // ==================================================
@@ -14681,6 +14732,208 @@ window.getWearableLineal3DHtml = function(filterKey, customId, customTitle, forc
     );
 };
 
+// 5. Mueble ESCALERILLA SMARTPHONES ECI 3D Volumétrico (3 Peldaños x N Caídas)
+window.ESCALERILLA_ECI_SPECS = {
+    esc5: {
+        defaultId: 'esc-5',
+        caidasCount: 5,
+        storesCount: 26,
+        title: 'El Corte Inglés · Escalerilla 5 Caídas (15 Smartphones)',
+        subtitle: '3 Peldaños × 5 Caídas · Orden por caída (Arriba → Medio → Abajo)',
+        badge: 'ECI · 5 CAÍDAS (15 UDS)',
+        caidas: [
+            [{ m: 'Xiaomi 17 Black', c: 'black' }, { m: 'Xiaomi 17T Pro Black', c: 'black' }, { m: 'Xiaomi 17T Black', c: 'black' }],
+            [{ m: 'RN 17 Pro Max 5G', c: 'orange' }, { m: 'RN 17 Pro 5G', c: 'blue' }, { m: 'RN 17 5G Purple', c: 'purple' }],
+            [{ m: 'RN 15 Pro+ 5G', c: 'black' }, { m: 'RN 15 Pro 5G', c: 'black' }, { m: 'RN 15 Pro 5G', c: 'blue' }],
+            [{ m: 'RN 15 Pro 4G', c: 'black' }, { m: 'RN 15 5G', c: 'blue' }, { m: 'RN 15 5G', c: 'black' }],
+            [{ m: 'RN 15 4G', c: 'black' }, { m: 'REDMI 15 4G', c: 'black' }, { m: 'REDMI 15C', c: 'black' }]
+        ]
+    },
+    esc4: {
+        defaultId: 'esc-4',
+        caidasCount: 4,
+        storesCount: 41,
+        title: 'El Corte Inglés · Escalerilla 4 Caídas (12 Smartphones)',
+        subtitle: '3 Peldaños × 4 Caídas · Orden por caída (Arriba → Medio → Abajo)',
+        badge: 'ECI · 4 CAÍDAS (12 UDS)',
+        caidas: [
+            [{ m: 'Xiaomi 17 Black', c: 'black' }, { m: 'Xiaomi 17T Pro Black', c: 'black' }, { m: 'Xiaomi 17T Black', c: 'black' }],
+            [{ m: 'RN 17 Pro Max 5G', c: 'orange' }, { m: 'RN 17 Pro 5G', c: 'blue' }, { m: 'RN 17 5G Purple', c: 'purple' }],
+            [{ m: 'RN 15 Pro+ 5G', c: 'black' }, { m: 'RN 15 Pro 5G', c: 'black' }, { m: 'RN 15 Pro 4G', c: 'black' }],
+            [{ m: 'RN 15 4G', c: 'black' }, { m: 'REDMI 15 4G', c: 'black' }, { m: 'REDMI 15C', c: 'black' }]
+        ]
+    },
+    esc3: {
+        defaultId: 'esc-3',
+        caidasCount: 3,
+        storesCount: 4,
+        title: 'El Corte Inglés · Escalerilla 3 Caídas (9 Smartphones)',
+        subtitle: '3 Peldaños × 3 Caídas · Incorpora Xiaomi 18 Pro en Caída 1 Superior',
+        badge: 'ECI · 3 CAÍDAS (9 UDS)',
+        caidas: [
+            [{ m: 'Xiaomi 18 Pro', c: 'red', isNew: true }, { m: 'Xiaomi 17T Pro Black', c: 'black' }, { m: 'Xiaomi 17T Black', c: 'black' }],
+            [{ m: 'RN 15 Pro+ 5G', c: 'black' }, { m: 'RN 15 Pro 5G', c: 'black' }, { m: 'RN 15 Pro 4G', c: 'black' }],
+            [{ m: 'RN 15 5G', c: 'blue' }, { m: 'RN 15 4G', c: 'black' }, { m: 'REDMI 15C', c: 'black' }]
+        ]
+    },
+    esc7: {
+        defaultId: 'esc-7',
+        caidasCount: 7,
+        storesCount: 1,
+        title: 'El Corte Inglés Castellana · Escalerilla Ad-hoc 7 Caídas (21 Smartphones)',
+        subtitle: '3 Peldaños × 7 Caídas · Incorpora Xiaomi 18 Pro en Caída 1 Superior',
+        badge: 'ECI CASTELLANA · 7 CAÍDAS (21 UDS)',
+        caidas: [
+            [{ m: 'Xiaomi 18 Pro', c: 'red', isNew: true }, { m: 'Xiaomi 17 Ultra Black', c: 'black' }, { m: 'Xiaomi 17 Black', c: 'black' }],
+            [{ m: 'Xiaomi 17T Pro Black', c: 'black' }, { m: 'Xiaomi 17T Pro Purple', c: 'purple' }, { m: 'Xiaomi 17T Black', c: 'black' }],
+            [{ m: 'RN 17 Pro Max 5G', c: 'orange' }, { m: 'RN 17 Pro 5G', c: 'blue' }, { m: 'RN 17 Pro 5G', c: 'black' }],
+            [{ m: 'RN 17 5G Purple', c: 'purple' }, { m: 'REDMI 17 5G', c: 'orange' }, { m: 'RN 15 Pro+ 5G', c: 'black' }],
+            [{ m: 'RN 15 Pro+ 5G', c: 'black' }, { m: 'RN 15 Pro 5G', c: 'black' }, { m: 'RN 15 Pro 5G', c: 'blue' }],
+            [{ m: 'RN 15 Pro 4G', c: 'black' }, { m: 'RN 15 Pro 4G', c: 'black' }, { m: 'REDMI 15 5G', c: 'blue' }],
+            [{ m: 'REDMI 15 4G', c: 'black' }, { m: 'REDMI 15C', c: 'black' }, { m: 'REDMI 15C', c: 'black' }]
+        ]
+    }
+};
+
+window.wrapRetailEscalerilla3D = function(escId, title, subtitle, badgeText, caidasList, forceVisible = false) {
+    const nCols = caidasList.length;
+    const eFilter = window.currentEscalerillaFilter || 'all';
+    const isVisible = Boolean(forceVisible) || eFilter === 'all' || eFilter === `esc${nCols}` || (`esc-${nCols}`) === escId;
+
+    const renderTierRow = (tierIdx, tierLabel) => caidasList.map((col, cIdx) => {
+        const it = col[tierIdx] || { m: '-', c: 'black' };
+        const posNum = cIdx * 3 + tierIdx + 1;
+        return window.renderRetailSlot({
+            model: it.m,
+            badgeColor: it.isNew ? 'red' : 'orange',
+            typeBadge: `${it.isNew ? '★ Nuevo · ' : ''}C${cIdx + 1}·P${posNum}`,
+            deviceType: 'phone',
+            color: it.c || 'black',
+            specs: `Caída ${cIdx + 1} (${tierLabel}) · Pos. ${posNum} en Control IMEI`
+        });
+    }).join('');
+
+    const tierMeta = [
+        { idx: 0, label: 'Superior', cls: 'escalerilla-tier-1', text: 'ESCALÓN 1 · SUPERIOR' },
+        { idx: 1, label: 'Medio', cls: 'escalerilla-tier-2', text: 'ESCALÓN 2 · MEDIO' },
+        { idx: 2, label: 'Inferior', cls: 'escalerilla-tier-3', text: 'ESCALÓN 3 · INFERIOR' }
+    ];
+
+    const summaryRowsHtml = tierMeta.map(tm => `
+        <tr>
+            <td class="esc-row-label">${tm.label}</td>
+            ${caidasList.map((col, cIdx) => {
+                const it = col[tm.idx] || { m: '-' };
+                const posNum = cIdx * 3 + tm.idx + 1;
+                return `<td class="${it.isNew ? 'esc-new-cell' : ''}">
+                    <div style="font-size:10px;color:#64748b;font-weight:700;">Pos. ${posNum}</div>
+                    <div>${window.escapeHtml(it.m)}${it.isNew ? ' <span style="font-size:9px;background:#dc2626;color:#fff;padding:1px 4px;border-radius:4px;">NUEVO</span>' : ''}</div>
+                </td>`;
+            }).join('')}
+        </tr>
+    `).join('');
+
+    return `
+        <div class="retail-showroom-wrapper escalerilla-eci-card" id="showroom-${escId}" data-esc-id="${escId}" style="display: ${isVisible ? 'block' : 'none'}; margin-bottom: 28px;">
+            <div class="retail-side-nav-bar">
+                <div class="retail-nav-top-row">
+                    <div class="retail-nav-title-group">
+                        <span class="retail-nav-pill" style="border-color: #d97706;">
+                            <i class="fas fa-layer-group" style="color: #d97706;"></i> ${title} • Grada 3D 3 Peldaños
+                        </span>
+                        <span class="retail-nav-hint">
+                            <i class="fas fa-arrows-alt-h"></i> Arrastra en horizontal para inspeccionar los 3 peldaños y las ${nCols} caídas
+                        </span>
+                    </div>
+                    <div class="retail-side-tabs">
+                        <button type="button" id="btn-side-0-${escId}" class="retail-side-btn active" onclick="window.setRetailTableAngle('${escId}', 0, -20)">
+                            <i class="fas fa-eye"></i> 0° Frontal 3D
+                        </button>
+                        <button type="button" id="btn-side-35-${escId}" class="retail-side-btn" onclick="window.setRetailTableAngle('${escId}', 35, -22)">
+                            <i class="fas fa-cube"></i> 35° Perspectiva Grada
+                        </button>
+                        <button type="button" id="btn-side-90-${escId}" class="retail-side-btn" onclick="window.setRetailTableAngle('${escId}', 90, -20)">
+                            <i class="fas fa-columns"></i> 90° Perfil Escalonado
+                        </button>
+                        <button type="button" id="btn-side-180-${escId}" class="retail-side-btn" onclick="window.setRetailTableAngle('${escId}', 180, -20)">
+                            <i class="fas fa-undo"></i> 180° Trasera
+                        </button>
+                        <button type="button" id="btn-autospin-${escId}" class="retail-side-btn retail-side-btn-autospin" onclick="window.toggleRetailAutoSpin('${escId}')" title="Girar 360 grados">
+                            <i class="fas fa-sync-alt"></i> Giro 360°
+                        </button>
+                    </div>
+                </div>
+
+                <div class="retail-h-slider-bar">
+                    <div class="retail-h-slider-box">
+                        <span class="retail-h-slider-label">
+                            <i class="fas fa-compass" style="color: var(--mi-orange);"></i> Giro Horizontal 360°:
+                        </span>
+                        <input type="range" id="h-slider-${escId}" class="retail-h-slider" min="0" max="360" value="0" oninput="window.setRetailTableAngle('${escId}', this.value)">
+                        <span id="h-degree-pill-${escId}" class="retail-h-degree-pill">0° • Frontal 3D</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="retail-3d-stage" id="stage-${escId}">
+                <div class="retail-escalerilla-rig ${nCols >= 7 ? 'esc-wide-7' : ''}" id="rig-${escId}">
+                    <div class="table-floor-shadow" style="width: ${nCols >= 7 ? 1100 : 940}px; height: 340px; left: -10px; transform: rotateX(90deg) translateZ(-210px);"></div>
+
+                    <div class="escalerilla-backboard">
+                        <div class="escalerilla-backboard-header">
+                            <span><i class="fas fa-mobile-alt" style="margin-right: 6px;"></i>EL CORTE INGLÉS · ESCALERILLA SMARTPHONES</span>
+                            <span>${badgeText}</span>
+                        </div>
+                    </div>
+
+                    ${tierMeta.map(tm => `
+                        <div class="escalerilla-tier ${tm.cls}">
+                            <div class="escalerilla-surface" style="--esc-cols: ${nCols};">
+                                ${renderTierRow(tm.idx, tm.label)}
+                            </div>
+                            <div class="escalerilla-riser">
+                                <span><i class="fas fa-layer-group" style="color: var(--mi-orange); margin-right: 6px;"></i>${tm.text}</span>
+                                <span style="font-size: 10px; color: #475569;">${tm.idx === 2 ? `${badgeText} · ${subtitle}` : `${nCols} Caídas`}</span>
+                            </div>
+                        </div>
+                    `).join('')}
+                </div>
+            </div>
+
+            <div class="escalerilla-grid-summary">
+                <div style="font-size: 11.5px; font-weight: 800; color: #334155; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
+                    <span><i class="fas fa-th" style="color: #d97706; margin-right: 6px;"></i>Matriz de Posiciones (${nCols} Caídas × 3 Peldaños = ${nCols * 3} LDUs · Orden Control de IMEI)</span>
+                    <span style="font-size: 10.5px; color: #64748b; font-weight: 600;">Posición en IMEI: Caída 1 (P1–P3) → Caída 2 (P4–P6)...</span>
+                </div>
+                <table class="escalerilla-grid-table">
+                    <thead>
+                        <tr>
+                            <th>Peldaño</th>
+                            ${caidasList.map((_, i) => `<th>Caída ${i + 1}</th>`).join('')}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${summaryRowsHtml}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    `;
+};
+
+window.getEscalerilla3DHtml = function(filterKey, customId, customTitle, forceVisible = false) {
+    const spec = window.ESCALERILLA_ECI_SPECS[filterKey];
+    if (!spec) return '';
+    return window.wrapRetailEscalerilla3D(
+        customId || spec.defaultId,
+        customTitle || spec.title,
+        spec.subtitle,
+        spec.badge,
+        spec.caidas,
+        forceVisible
+    );
+};
+
 // Helpers de conveniencia para Wall Estándar, Columna Estándar y Cabecera ECI
 window.getStandardWall3DHtml = function(wallId = 'wall-std', customTitle) {
     const wallTrays = `
@@ -15059,6 +15312,7 @@ window.renderSelectedStoreFurnitureHeader = function() {
     const walls = Number(s.Wall) || 0;
     const isCab = window.isStoreCabeceraEci(s);
     const wInfo = window.getStoreWearableLinealInfo ? window.getStoreWearableLinealInfo(s) : null;
+    const escInfo = window.getStoreEscalerillaInfo ? window.getStoreEscalerillaInfo(s) : null;
     const specId = window.getStoreSpecialCaseId(s);
     const sDevs = getStoreImeiDevices(s.nombre) || [];
     const hasPad8Pro = sDevs.some(d => (d.modelo || '').toLowerCase().includes('pad 8 pro'));
@@ -15082,6 +15336,7 @@ window.renderSelectedStoreFurnitureHeader = function() {
                             <span><i class="fas fa-columns" style="color: #0284c7;"></i> <b>${cols}</b> ${cols === 1 ? 'Columna' : 'Columnas'}</span>
                             <span><i class="fas fa-th-large" style="color: #7c3aed;"></i> <b>${walls}</b> ${walls === 1 ? 'Wall' : 'Walls'}</span>
                             ${wInfo ? `<span><i class="fas fa-stopwatch" style="color: #16a34a;"></i> <b>${wInfo.positions} pos.</b> Lineal Wearables</span>` : ''}
+                            ${escInfo ? `<span><i class="fas fa-layer-group" style="color: #d97706;"></i> <b>${escInfo.caidas} caídas</b> Escalerilla ECI</span>` : ''}
                             <span><i class="fas fa-tablet-alt" style="color: ${hasPad8Pro ? '#2563eb' : '#16a34a'};"></i> ${hasPad8Pro ? 'Con Xiaomi Pad 8 Pro (Variante B)' : 'Sin Pad 8 Pro (Variante A)'}</span>
                         </div>
                     </div>
@@ -15096,6 +15351,7 @@ window.renderSelectedStoreFurnitureHeader = function() {
                     ${(!isAlcampo && !isCarrefour && mesas > 0) ? `<button type="button" onclick="window.switchClusterTab(${mesas >= 3 ? 3 : (mesas === 2 ? 2 : 1)})" style="padding: 6px 12px; border-radius: 8px; border: 1.5px solid #fdba74; background: #fff; color: #ea580c; font-size: 11.5px; font-weight: 800; cursor: pointer;"><i class="fas fa-table"></i> Mesas (${mesas})</button>` : ''}
                     ${(walls > 0 || cols > 0) ? `<button type="button" onclick="window.switchClusterTab('wall_col')" style="padding: 6px 12px; border-radius: 8px; border: 1.5px solid #93c5fd; background: #eff6ff; color: #1d4ed8; font-size: 11.5px; font-weight: 800; cursor: pointer;"><i class="fas fa-columns"></i> Wall (${walls}) / Col (${cols})</button>` : ''}
                     ${wInfo ? `<button type="button" onclick="window.currentWearableLinealFilter='${wInfo.filterKey}'; window.switchClusterTab('wearables')" style="padding: 6px 12px; border-radius: 8px; border: 1.5px solid #86efac; background: #f0fdf4; color: #15803d; font-size: 11.5px; font-weight: 800; cursor: pointer;"><i class="fas fa-stopwatch"></i> Lineal Wearables (${wInfo.positions} pos.)</button>` : ''}
+                    ${escInfo ? `<button type="button" onclick="window.currentEscalerillaFilter='${escInfo.filterKey}'; window.switchClusterTab('escalerillas')" style="padding: 6px 12px; border-radius: 8px; border: 1.5px solid #fcd34d; background: #fffbeb; color: #b45309; font-size: 11.5px; font-weight: 800; cursor: pointer;"><i class="fas fa-layer-group"></i> Escalerilla (${escInfo.caidas} caídas)</button>` : ''}
                     ${isCab ? `<button type="button" onclick="window.switchClusterTab('cabecera_posm')" style="padding: 6px 12px; border-radius: 8px; border: 1.5px solid #fca5a5; background: #fef2f2; color: #b91c1c; font-size: 11.5px; font-weight: 800; cursor: pointer;"><i class="fas fa-crown"></i> Cabecera ECI</button>` : ''}
                     <button type="button" onclick="window.clearSelectedPlanogramStore()" style="padding: 6px 10px; border-radius: 8px; border: 1px solid #cbd5e1; background: #f8fafc; color: #64748b; font-size: 11.5px; font-weight: 700; cursor: pointer;" title="Quitar filtro de tienda"><i class="fas fa-times"></i></button>
                 </div>
@@ -15113,13 +15369,14 @@ window.renderSelectedStoreExtraFurniture = function(currentTab, dragTableIds = [
     const walls = Number(s.Wall) || 0;
     const isCab = window.isStoreCabeceraEci(s);
     const wInfo = window.getStoreWearableLinealInfo ? window.getStoreWearableLinealInfo(s) : null;
-    if (cols === 0 && walls === 0 && !isCab && !wInfo) return '';
+    const escInfo = window.getStoreEscalerillaInfo ? window.getStoreEscalerillaInfo(s) : null;
+    if (cols === 0 && walls === 0 && !isCab && !wInfo && !escInfo) return '';
 
     let extraHtml = `
         <div style="margin-top: 36px; padding-top: 24px; border-top: 2px dashed #fdba74;">
             <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 20px;">
                 <span style="background: var(--mi-orange); color: white; padding: 5px 12px; border-radius: 8px; font-size: 11px; font-weight: 800; text-transform: uppercase;">Mobiliario 3D Adicional de ${s.nombre}</span>
-                <span style="font-size: 13px; color: #475569; font-weight: 700;">Esta tienda cuenta además con ${[walls > 0 ? `${walls} Wall` : '', cols > 0 ? `${cols} Columna${cols > 1 ? 's' : ''}` : '', isCab ? 'Cabecera ECI' : '', wInfo ? `Lineal Wearables (${wInfo.positions} pos.)` : ''].filter(Boolean).join(' + ')}:</span>
+                <span style="font-size: 13px; color: #475569; font-weight: 700;">Esta tienda cuenta además con ${[walls > 0 ? `${walls} Wall` : '', cols > 0 ? `${cols} Columna${cols > 1 ? 's' : ''}` : '', isCab ? 'Cabecera ECI' : '', wInfo ? `Lineal Wearables (${wInfo.positions} pos.)` : '', escInfo ? `Escalerilla (${escInfo.caidas} caídas)` : ''].filter(Boolean).join(' + ')}:</span>
             </div>
     `;
     if (isCab) {
@@ -15137,6 +15394,10 @@ window.renderSelectedStoreExtraFurniture = function(currentTab, dragTableIds = [
     if (wInfo) {
         dragTableIds.push('store-wearables');
         extraHtml += window.getWearableLineal3DHtml(wInfo.filterKey, 'store-wearables', `Lineal Wearables de ${s.nombre} (${wInfo.label})`, true);
+    }
+    if (escInfo) {
+        dragTableIds.push('store-escalerilla');
+        extraHtml += window.getEscalerilla3DHtml(escInfo.filterKey, 'store-escalerilla', `Escalerilla de ${s.nombre} (${escInfo.label})`, true);
     }
     extraHtml += `</div>`;
     return extraHtml;
@@ -15720,6 +15981,9 @@ window.renderVisualTableMockup = function(clusterId) {
                     </button>
                     <button type="button" onclick="window.switchClusterTab('wearables')" style="padding: 10px 16px; border-radius: 10px; border: none; background: var(--bg-main); box-shadow: var(--neu-flat-sm); color: var(--text-heading); font-size: 12.5px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 7px;">
                         <i class="fas fa-stopwatch" style="color: #16a34a;"></i> 10. Lineal Wearables
+                    </button>
+                    <button type="button" onclick="window.switchClusterTab('escalerillas')" style="padding: 10px 16px; border-radius: 10px; border: none; background: var(--bg-main); box-shadow: var(--neu-flat-sm); color: var(--text-heading); font-size: 12.5px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 7px;">
+                        <i class="fas fa-layer-group" style="color: #d97706;"></i> 10B. Escalerillas ECI
                     </button>
                     <button type="button" onclick="window.switchClusterTab('cabecera_posm')" style="padding: 10px 16px; border-radius: 10px; border: none; background: var(--bg-main); box-shadow: var(--neu-flat-sm); color: var(--text-heading); font-size: 12.5px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 7px;">
                         <i class="fas fa-bullhorn" style="color: #dc2626;"></i> 01-03 & 11. Cabecera ECI & POSM
@@ -16485,7 +16749,7 @@ window.renderVisualTableMockup = function(clusterId) {
         `;
         const ssrrWall1Html = window.wrapRetailWall3D('spec-ssrr-wall1', 'MM SSRR · WALL 1 (Conectividad · 4 Bloques)', ssrrWall1Trays, 'MM SSRR · WALL 1 CONECTIVIDAD', 'WALL 1 · 4 BLOQUES');
 
-        dragTableIds.push('spec-adeje-m1', 'spec-cast-m1', 'spec-cast-m2', 'spec-cast-wall1', 'spec-cast-wall2', 'spec-cast-cabecera', 'spec-ssrr-m1', 'spec-ssrr-m2', 'spec-ssrr-m3', 'spec-ssrr-wall1');
+        dragTableIds.push('spec-adeje-m1', 'spec-cast-m1', 'spec-cast-m2', 'spec-cast-wall1', 'spec-cast-wall2', 'spec-cast-cabecera', 'spec-cast-esc7', 'spec-ssrr-m1', 'spec-ssrr-m2', 'spec-ssrr-m3', 'spec-ssrr-wall1');
 
         html = `
             <div class="visual-table-wrapper">
@@ -16522,6 +16786,7 @@ window.renderVisualTableMockup = function(clusterId) {
                         ${castWall1Html}
                         ${castWall2Html}
                         ${window.wrapRetailCabeceraEci3D('spec-cast-cabecera', 'ECI Castellana · Cabecera ECI (5 Posiciones)')}
+                        ${window.getEscalerilla3DHtml('esc7', 'spec-cast-esc7', 'ECI Castellana · Escalerilla Ad-hoc 7 Caídas (21 uds)', true)}
                     </div>
                 </div>
 
@@ -16596,6 +16861,63 @@ window.renderVisualTableMockup = function(clusterId) {
                 ${window.getWearableLineal3DHtml('mm7')}
                 ${window.getWearableLineal3DHtml('mm6')}
                 ${window.getWearableLineal3DHtml('eci6')}
+            </div>
+        `;
+    } else if (strTab === 'escalerillas') {
+        // 10B. ESCALERILLAS SMARTPHONES ECI (5, 4, 3 y 7 Caídas · 72 Tiendas)
+        const selectedEscInfo = (window.selectedPlanogramStore && window.getStoreEscalerillaInfo)
+            ? window.getStoreEscalerillaInfo(window.selectedPlanogramStore)
+            : null;
+        if (window.selectedPlanogramStore && !window.currentEscalerillaFilter) {
+            window.currentEscalerillaFilter = selectedEscInfo ? selectedEscInfo.filterKey : 'all';
+        }
+        const eFilter = window.currentEscalerillaFilter || 'all';
+        dragTableIds.push('esc-5', 'esc-4', 'esc-3', 'esc-7');
+
+        const storeBannerHtml = window.selectedPlanogramStore ? (
+            selectedEscInfo
+                ? `<div style="background: #fffbeb; border: 1px solid #fcd34d; border-radius: 10px; padding: 10px 14px; margin-bottom: 12px; font-size: 12px; color: #92400e; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
+                        <span><i class="fas fa-filter" style="color: #d97706;"></i> <b>Filtrado automático por tienda (${escapeHtml(window.selectedPlanogramStore.nombre)}):</b> ${escapeHtml(selectedEscInfo.label)}</span>
+                        ${eFilter !== 'all' ? `<button type="button" onclick="window.filterEscalerillaEci('all')" style="padding: 4px 10px; border-radius: 6px; border: 1px solid #fcd34d; background: #fff; color: #b45309; font-size: 11px; font-weight: 800; cursor: pointer;">Ver los 4 diseños</button>` : ''}
+                   </div>`
+                : `<div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px; padding: 10px 14px; margin-bottom: 12px; font-size: 12px; color: #475569; display: flex; align-items: center; gap: 8px;">
+                        <i class="fas fa-info-circle" style="color: #64748b;"></i>
+                        <span><b>${escapeHtml(window.selectedPlanogramStore.nombre)}</b> no tiene Escalerilla ECI asignada en Tiendas. Mostrando todos los diseños disponibles.</span>
+                   </div>`
+        ) : '';
+
+        html = `
+            <div class="visual-table-wrapper">
+                ${storeHeaderHtml}
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 1rem;">
+                    <div>
+                        <span style="background: #fef3c7; color: #b45309; font-weight: 800; font-size: 11px; padding: 3px 10px; border-radius: 6px; text-transform: uppercase;">10B. ESCALERILLAS SMARTPHONES · EL CORTE INGLÉS</span>
+                        <h3 style="margin: 4px 0 0; font-size: 1.25rem; color: #0f172a; font-weight: 800;">Planograma Oficial Escalerillas ECI 3D (5, 4, 3 y 7 Caídas · 72 Tiendas)</h3>
+                    </div>
+                    <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                        ${[
+                            { k: 'all', l: 'Todas (4)' },
+                            { k: 'esc5', l: '5 Caídas (26)' },
+                            { k: 'esc4', l: '4 Caídas (41)' },
+                            { k: 'esc3', l: '3 Caídas (4)' },
+                            { k: 'esc7', l: '7 Caídas · Castellana (1)' }
+                        ].map(b => `
+                            <button type="button" onclick="window.filterEscalerillaEci('${b.k}')" style="padding: 6px 12px; border-radius: 8px; border: 1.5px solid ${eFilter === b.k ? '#d97706' : '#cbd5e1'}; background: ${eFilter === b.k ? '#d97706' : '#fff'}; color: ${eFilter === b.k ? '#fff' : '#334155'}; font-size: 11.5px; font-weight: 800; cursor: pointer;">${b.l}</button>
+                        `).join('')}
+                    </div>
+                </div>
+
+                ${storeBannerHtml}
+
+                <div style="background: #fffbeb; border: 1px solid #fcd34d; border-radius: 10px; padding: 10px 14px; margin-bottom: 1.25rem; font-size: 12px; color: #92400e; display: flex; align-items: center; gap: 8px;">
+                    <i class="fas fa-info-circle" style="color: #d97706;"></i>
+                    <span><b>Orden en Control de IMEI:</b> Por caída de arriba a abajo — <b>Caída 1 (Superior → Medio → Inferior)</b>, seguido de <b>Caída 2 (Superior → Medio → Inferior)</b>...</span>
+                </div>
+
+                ${window.getEscalerilla3DHtml('esc5')}
+                ${window.getEscalerilla3DHtml('esc4')}
+                ${window.getEscalerilla3DHtml('esc3')}
+                ${window.getEscalerilla3DHtml('esc7')}
             </div>
         `;
     } else if (strTab === 'alcampo') {
@@ -16800,10 +17122,16 @@ window.filterWearableLineal = function(filterId) {
     window.renderVisualTableMockup('wearables');
 };
 
+window.filterEscalerillaEci = function(filterId) {
+    window.currentEscalerillaFilter = filterId || 'all';
+    window.renderVisualTableMockup('escalerillas');
+};
+
 window.clearSelectedPlanogramStore = function() {
     window.selectedPlanogramStore = null;
     window.currentSpecialCaseFilter = 'all';
     window.currentWearableLinealFilter = 'all';
+    window.currentEscalerillaFilter = 'all';
     const searchInput = document.getElementById('planogram-search-store');
     if (searchInput) searchInput.value = '';
     const clearBtn = document.getElementById('btn-clear-planogram-store');
@@ -16848,11 +17176,13 @@ window.populatePlanogramFilters = function() {
             const c = Number(s.Columna) || 0;
             const w = Number(s.Wall) || 0;
             const lw = s['Lineal Wearables'] ? String(s['Lineal Wearables']).trim() : '';
+            const esc = s['Escalerilla'] ? String(s['Escalerilla']).trim() : '';
             const parts = [];
             if (m > 0) parts.push(`${m} ${m === 1 ? 'Mesa' : 'Mesas'}`);
             if (c > 0) parts.push(`${c} Col`);
             if (w > 0) parts.push(`${w} Wall`);
             if (lw) parts.push(`${lw} Wear`);
+            if (esc) parts.push(`${esc} Esc.`);
             opt.label = `${s.cuenta || ''} (${parts.join(' · ') || 'Sin mobiliario'})`;
             storeDatalist.appendChild(opt);
         });
@@ -16881,11 +17211,13 @@ window.onPlanogramAccountChange = function(account) {
         const c = Number(s.Columna) || 0;
         const w = Number(s.Wall) || 0;
         const lw = s['Lineal Wearables'] ? String(s['Lineal Wearables']).trim() : '';
+        const esc = s['Escalerilla'] ? String(s['Escalerilla']).trim() : '';
         const parts = [];
         if (m > 0) parts.push(`${m} ${m === 1 ? 'Mesa' : 'Mesas'}`);
         if (c > 0) parts.push(`${c} Col`);
         if (w > 0) parts.push(`${w} Wall`);
         if (lw) parts.push(`${lw} Wear`);
+        if (esc) parts.push(`${esc} Esc.`);
         opt.label = `${s.cuenta || ''} (${parts.join(' · ') || 'Sin mobiliario'})`;
         storeDatalist.appendChild(opt);
     });
@@ -16952,6 +17284,8 @@ window.onPlanogramStoreSearch = function(query) {
         const walls = Number(matched.Wall) || 0;
         const wInfo = window.getStoreWearableLinealInfo ? window.getStoreWearableLinealInfo(matched) : null;
         window.currentWearableLinealFilter = wInfo ? wInfo.filterKey : 'all';
+        const escInfo = window.getStoreEscalerillaInfo ? window.getStoreEscalerillaInfo(matched) : null;
+        window.currentEscalerillaFilter = escInfo ? escInfo.filterKey : 'all';
         const specId = window.getStoreSpecialCaseId(matched);
 
         const devices = getStoreImeiDevices(matched.nombre) || [];
@@ -16967,6 +17301,8 @@ window.onPlanogramStoreSearch = function(query) {
         let targetTab = 1;
         if (window.currentActiveClusterTab === 'wearables' && wInfo) {
             targetTab = 'wearables';
+        } else if (window.currentActiveClusterTab === 'escalerillas' && escInfo) {
+            targetTab = 'escalerillas';
         } else if (isAlcampo) {
             targetTab = 'alcampo';
         } else if (isCarrefour) {
@@ -16977,6 +17313,8 @@ window.onPlanogramStoreSearch = function(query) {
             targetTab = 'especiales';
         } else if (mesas === 0 && walls === 0 && cols === 0 && wInfo) {
             targetTab = 'wearables';
+        } else if (mesas === 0 && walls === 0 && cols === 0 && !wInfo && escInfo) {
+            targetTab = 'escalerillas';
         } else if (mesas === 0 && (walls > 0 || cols > 0)) {
             targetTab = 'wall_col';
         } else {
@@ -16990,6 +17328,7 @@ window.onPlanogramStoreSearch = function(query) {
         if (cols > 0) mobParts.push(`${cols} ${cols === 1 ? 'Columna' : 'Columnas'}`);
         if (walls > 0) mobParts.push(`${walls} ${walls === 1 ? 'Wall' : 'Walls'}`);
         if (wInfo) mobParts.push(`Lineal Wearables (${wInfo.positions} pos.)`);
+        if (escInfo) mobParts.push(`Escalerilla (${escInfo.caidas} caídas)`);
         if (window.isStoreCabeceraEci(matched)) mobParts.push('Cabecera ECI');
 
         window.showToast(`📍 ${matched.nombre} (${matched.cuenta || ''}) · ${mobParts.join(' + ')}${specId ? ' · Caso Especial X18' : ''}`, 'info');
@@ -18042,6 +18381,7 @@ window.switchClusterTab = function(tabId) {
             else if (tabId === 'alcampo') color = '#dc2626';
             else if (tabId === 'carrefour') color = '#2563eb';
             else if (tabId === 'carrefour_premium') color = '#ea580c';
+            else if (tabId === 'escalerillas') color = '#b45309';
             activeBtn.style.borderBottomColor = color;
             activeBtn.style.color = color;
         }
