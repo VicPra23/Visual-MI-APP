@@ -158,9 +158,12 @@ window.showToast = function(msg, type = 'info') {
     if (safeType === 'error') icon = 'fa-exclamation-circle';
     if (safeType === 'warning') icon = 'fa-exclamation-triangle';
 
+    const displayMsg = (window.I18N && typeof window.I18N.isPt === 'function' && window.I18N.isPt())
+        ? window.I18N.translateText(String(msg || ''))
+        : String(msg || '');
     toast.innerHTML = `
         <i class="fas ${icon}"></i>
-        <div style="flex:1">${window.escapeHtml(msg)}</div>
+        <div style="flex:1">${window.escapeHtml(displayMsg)}</div>
     `;
     container.appendChild(toast);
     
@@ -3187,12 +3190,14 @@ window.jumpToCreateReportForStore = function(customReport = null) {
                 return;
             }
 
+            const getBtnText = (b) => (window.I18N && typeof window.I18N.getOriginalText === 'function' ? window.I18N.getOriginalText(b) : b.textContent).trim().toUpperCase();
+
             // PASO B: EJECUTAR LA RAMIFICACIÓN DE CLICS DE FORMA SECUENCIAL
             if (isFurniture) {
                 // RAMA MOBILIARIO: L2(Subcategoria) -> L3(Motivo)
                 if (r.subcategoria) {
                     const subBtns = Array.from(container.querySelectorAll('.level-box[data-level="2"] button.bubble-btn'));
-                    const targetSub = subBtns.find(b => b.textContent.trim().toUpperCase() === String(r.subcategoria).trim().toUpperCase());
+                    const targetSub = subBtns.find(b => getBtnText(b) === String(r.subcategoria).trim().toUpperCase());
                     if (targetSub) targetSub.click();
                 }
                 
@@ -3201,7 +3206,7 @@ window.jumpToCreateReportForStore = function(customReport = null) {
                 
                 if (r.motivo) {
                     const motBtns = Array.from(container.querySelectorAll('.level-box[data-level="3"] button.bubble-btn'));
-                    const targetMot = motBtns.find(b => b.textContent.trim().toUpperCase() === String(r.motivo).trim().toUpperCase());
+                    const targetMot = motBtns.find(b => getBtnText(b) === String(r.motivo).trim().toUpperCase());
                     if (targetMot) targetMot.click();
                 }
 
@@ -3210,7 +3215,7 @@ window.jumpToCreateReportForStore = function(customReport = null) {
                 const lonaTip = r.tipologia || r.subcategoria || '';
                 if (lonaTip) {
                     const tipBtns = Array.from(container.querySelectorAll('.level-box[data-level="2"] button.bubble-btn'));
-                    const targetTip = tipBtns.find(b => b.textContent.trim().toUpperCase() === String(lonaTip).trim().toUpperCase());
+                    const targetTip = tipBtns.find(b => getBtnText(b) === String(lonaTip).trim().toUpperCase());
                     if (targetTip) targetTip.click();
                 }
                 
@@ -3218,7 +3223,7 @@ window.jumpToCreateReportForStore = function(customReport = null) {
                 
                 if (r.motivo) {
                     const motBtns = Array.from(container.querySelectorAll('.level-box[data-level="3"] button.bubble-btn'));
-                    const targetMot = motBtns.find(b => b.textContent.trim().toUpperCase() === String(r.motivo).trim().toUpperCase());
+                    const targetMot = motBtns.find(b => getBtnText(b) === String(r.motivo).trim().toUpperCase());
                     if (targetMot) targetMot.click();
                 }
                 
@@ -3230,7 +3235,7 @@ window.jumpToCreateReportForStore = function(customReport = null) {
                 const tipologyVal = r.tipologia || '';
                 if (tipologyVal) {
                     const tipBtns = Array.from(container.querySelectorAll('.level-box[data-level="2"] button.bubble-btn'));
-                    const targetTip = tipBtns.find(b => b.textContent.trim().toUpperCase() === String(tipologyVal).trim().toUpperCase());
+                    const targetTip = tipBtns.find(b => getBtnText(b) === String(tipologyVal).trim().toUpperCase());
                     if (targetTip) targetTip.click();
                 }
 
@@ -3240,7 +3245,7 @@ window.jumpToCreateReportForStore = function(customReport = null) {
                 if (r.subcategoria) {
                     const subBtns = Array.from(container.querySelectorAll('.level-box[data-level="3"] button.bubble-btn'));
                     const targetSub = subBtns.find(b => {
-                        const bTxt = b.textContent.trim().toUpperCase();
+                        const bTxt = getBtnText(b);
                         const rSub = String(r.subcategoria).trim().toUpperCase();
                         return bTxt === rSub || cleanSubcategoryString(bTxt) === cleanSubcategoryString(rSub);
                     });
@@ -3252,7 +3257,7 @@ window.jumpToCreateReportForStore = function(customReport = null) {
 
                 if (r.motivo) {
                     const motBtns = Array.from(container.querySelectorAll('.level-box[data-level="4"] button.bubble-btn'));
-                    const targetMot = motBtns.find(b => b.textContent.trim().toUpperCase() === String(r.motivo).trim().toUpperCase());
+                    const targetMot = motBtns.find(b => getBtnText(b) === String(r.motivo).trim().toUpperCase());
                     if (targetMot) targetMot.click();
                 }
             }
@@ -4777,7 +4782,8 @@ async function selectLevel(type, level, value) {
     
     if (currentBox) {
         currentBox.querySelectorAll('.bubble-btn').forEach(btn => {
-            btn.classList.toggle('active', btn.textContent === value);
+            const origBtnText = (window.I18N && typeof window.I18N.getOriginalText === 'function' ? window.I18N.getOriginalText(btn) : btn.textContent).trim();
+            btn.classList.toggle('active', origBtnText === String(value).trim());
         });
     }
 
@@ -6328,7 +6334,8 @@ window.selectLaunchLevel = function(level, value) {
     
     if (currentBox) {
         currentBox.querySelectorAll('.bubble-btn').forEach(btn => {
-            btn.classList.toggle('active', btn.textContent === value);
+            const origBtnText = (window.I18N && typeof window.I18N.getOriginalText === 'function' ? window.I18N.getOriginalText(btn) : btn.textContent).trim();
+            btn.classList.toggle('active', origBtnText === String(value).trim());
         });
     }
 
@@ -7778,8 +7785,7 @@ window.handleMarkAllRead = async function() {
     markAllBtn.style.display = 'none';
     
     // Re-renderizar
-    const inboxFilter = document.querySelector('.inbox-filter-pill.active');
-    renderInboxList(inboxFilter ? (inboxFilter.textContent.trim().toLowerCase() === 'recibidos' ? 'recibidos' : 'enviados') : 'recibidos');
+    renderInboxList(window.activeInboxFilter || 'recibidos');
     
     // Si no es un read explícito desde click, refrescamos badge si procede
     updateNavBadge();

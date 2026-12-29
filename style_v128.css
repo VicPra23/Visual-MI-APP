@@ -9438,3 +9438,54 @@ textarea {
 .btn-export-excel-inline:active {
     transform: translateY(0);
 }
+
+/* Selector de Idioma ES / PT */
+.lang-switcher {
+    display: inline-flex;
+    align-items: center;
+    background: var(--bg-main, #f1f5f9);
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    border-radius: 999px;
+    padding: 2px;
+    gap: 2px;
+    box-shadow: var(--neu-inset-sm, inset 0 1px 2px rgba(0, 0, 0, 0.06));
+}
+.lang-switcher-login {
+    position: absolute;
+    top: 16px;
+    right: 16px;
+}
+.lang-switcher-mobile {
+    background: rgba(255, 255, 255, 0.16);
+    border-color: rgba(255, 255, 255, 0.3);
+    box-shadow: none;
+}
+.lang-btn {
+    border: none;
+    background: transparent;
+    color: #64748b;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.4px;
+    padding: 4px 9px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+    line-height: 1.2;
+}
+.lang-switcher-mobile .lang-btn {
+    color: rgba(255, 255, 255, 0.85);
+    padding: 3px 7px;
+    font-size: 10.5px;
+}
+.lang-btn:hover {
+    color: var(--mi-orange, #ff6700);
+}
+.lang-switcher-mobile .lang-btn:hover {
+    color: #ffffff;
+}
+.lang-btn.active {
+    background: var(--mi-orange, #ff6700);
+    color: #ffffff !important;
+    box-shadow: 0 2px 6px rgba(255, 103, 0, 0.35);
+}
